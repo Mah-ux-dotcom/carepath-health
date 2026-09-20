@@ -43,7 +43,13 @@ function reducer(state: AppState, action: Action): AppState {
     case 'ADD_CARE_REQUEST':
       return { ...state, careRequests: [action.request, ...state.careRequests] };
     case 'ADD_PERMISSION':
-      return { ...state, accessPermissions: [...state.accessPermissions.filter((p) => !(p.patientId === action.permission.patientId && p.facilityId === action.permission.facilityId), action.permission)] };
+      return {
+        ...state,
+        accessPermissions: [
+          ...state.accessPermissions.filter((p) => !(p.patientId === action.permission.patientId && p.facilityId === action.permission.facilityId)),
+          action.permission,
+        ],
+      };
     case 'UPDATE_FACILITY':
       return { ...state, facilities: state.facilities.map((f) => f.id === action.facility.id ? action.facility : f) };
     case 'UPDATE_SERVICE':

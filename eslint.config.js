@@ -5,7 +5,10 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist'] },
+  // `supabase/functions/**` runs on Deno, not in this Vite/Node toolchain —
+  // it has its own runtime globals (Deno) and is linted/formatted via the
+  // Supabase CLI's own `deno lint`/`deno fmt`, not this frontend config.
+  { ignores: ['dist', 'supabase'] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ['**/*.{ts,tsx}'],
