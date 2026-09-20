@@ -1,20 +1,52 @@
 // Presentational building blocks for AI-assisted surfaces.
 //
-// Not wired into any page yet — Phase 0 only adds the infrastructure.
-// Future AI features (Phase 1+) should reuse these instead of inventing
-// their own labeling, so "AI-generated — verify before acting." always
-// reads identically across the app.
+// All AI features should reuse these instead of inventing their own
+// labeling, so "AI-generated — verify before acting." (and its mock/
+// fallback counterparts) always reads identically across the app.
 
-import { Sparkles, CloudOff, AlertTriangle } from 'lucide-react';
+import { Sparkles, CloudOff, AlertTriangle, FlaskConical } from 'lucide-react';
 import { AI_DISCLAIMER } from '@/lib/ai/types';
 
-/** Small badge to place next to any AI-generated content. */
+/** Small badge to place next to genuine, real-model AI-generated content.
+ * Never place this next to a mock or deterministic-fallback result. */
 export function AiDisclaimerBadge() {
   return (
     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-teal-50 text-teal-700 border border-teal-200">
       <Sparkles className="w-3 h-3" />
       {AI_DISCLAIMER}
     </span>
+  );
+}
+
+/** Badge for a demo/mock backend response — explicitly NOT claiming the
+ * content came from a real model. */
+export function AiMockBadge() {
+  return (
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-violet-50 text-violet-700 border border-violet-200">
+      <FlaskConical className="w-3 h-3" />
+      Demo mode — no real AI model was called
+    </span>
+  );
+}
+
+/** Badge for the existing deterministic summarizer used as a fallback.
+ * Never labeled "AI-generated." */
+export function DeterministicFallbackBadge() {
+  return (
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-slate-100 text-slate-600 border border-slate-200">
+      Deterministic summary (AI unavailable)
+    </span>
+  );
+}
+
+/** The two short, non-alarming privacy lines required near any AI Copilot
+ * output. Kept deliberately small/muted per the "not visually overwhelming"
+ * requirement. */
+export function AiPrivacyFootnote() {
+  return (
+    <p className="text-xs text-slate-400 mt-2">
+      Only information you are authorized to access is included. AI-generated content should be verified by a qualified healthcare professional.
+    </p>
   );
 }
 

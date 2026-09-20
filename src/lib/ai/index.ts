@@ -6,6 +6,13 @@
 export { callAiAssistant, isAiBackendConfigured } from './client';
 export { buildAuthorizedPassportPayload, type AuthorizedPassportPayload } from './payload';
 export { AI_GUARDRAILS, type AiGuardrail } from './guardrails';
+export { parsePatientSummaryResult, type PatientSummaryResult } from './summarySchema';
+export {
+  requestPatientSummary,
+  type PatientSummaryOutcome,
+  type SummaryAssistContext,
+  type ActiveReferralSummary,
+} from './summaryAssist';
 export {
   AI_DISCLAIMER,
   type AiFeature,

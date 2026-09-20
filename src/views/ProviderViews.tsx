@@ -3,12 +3,14 @@ import {
   HeartPulse, LayoutDashboard, Users, Share2, Building, Stethoscope, Map,
   CalendarClock, Activity, FileText, UserCog, Settings as SettingsIcon, LogOut,
   Plus, Check, Clock, AlertCircle, ShieldCheck, Lock, Sparkles, ArrowRight,
+  RefreshCw, Copy, CopyCheck,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
-import type { ProviderPage, Referral, Appointment, Facility, ServiceItem, ServiceAvailability } from '@/types';
+import type { ProviderPage, Referral, Appointment, Facility, ServiceItem, ServiceAvailability, AccessPermission, HealthPassport } from '@/types';
 import { MetricCard, EmptyState, DemoDataBadge, CareJourneyTimeline } from '@/components/Shared';
 import { StatusBadge, ReferralStatusBadge, AppointmentStatusBadge } from '@/components/StatusBadge';
-import { summarizePatientRecord } from '@/lib/careEngine';
+import { buildAuthorizedPassportPayload, requestPatientSummary, type PatientSummaryOutcome } from '@/lib/ai';
+import { AiDisclaimerBadge, AiMockBadge, DeterministicFallbackBadge, AiPrivacyFootnote } from '@/components/AiNotice';
 
 const navItems: { id: ProviderPage; label: string; icon: React.ReactNode }[] = [
   { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
@@ -244,6 +246,12 @@ function PatientsView({ setPage }: { setPage: (p: ProviderPage) => void }) {
   const selected = state.patients.find((p) => p.id === selectedId);
   const selectedPassport = selected ? state.passports[selected.id] : null;
   const permission = selected ? state.accessPermissions.find((p) => p.patientId === selected.id && p.facilityId === state.currentFacilityId) : null;
+  // Facility-scoped, active referrals only — never referrals sent to other
+  // facilities. This is what the AI Copilot is allowed to know about
+  // referrals; it never sees the patient's full referral history.
+  const activeReferralsAtThisFacility = selected
+    ? state.referrals.filter((r) => r.patientId === selected.id && r.destinationFacilityId === state.currentFacilityId && (r.status === 'pending' || r.status === 'accepted'))
+    : [];
 
   return (
     <div className="space-y-6">
@@ -344,7 +352,7 @@ function PatientsView({ setPage }: { setPage: (p: ProviderPage) => void }) {
                   )}
 
                   {/* AI Copilot */}
-                  <AICopilot passport={selectedPassport} sharedSections={permission.sharedSections} reason={state.referrals.find((r) => r.patientId === selected.id)?.reason} />
+                  <AICopilot passport={selectedPassport} permission={permission} activeReferrals={activeReferralsAtThisFacility} />
 
                   <button onClick={() => setPage('referrals')} className="cp-btn-primary w-full">
                     <Plus className="w-4 h-4" />
@@ -369,37 +377,166 @@ function PatientsView({ setPage }: { setPage: (p: ProviderPage) => void }) {
   );
 }
 
-function AICopilot({ passport, sharedSections, reason }: {
-  passport: { allergies: { name: string; reaction: string; severity: string }[]; medications: { name: string; dosage: string; frequency: string; status: string }[]; medicalHistory: { condition: string; date: string; notes: string }[]; visits: { facilityName: string; date: string; department: string; reason: string; summary: string }[]; testResults: { test: string; date: string; result: string }[] };
-  sharedSections: string[];
-  reason?: string;
-}) {
-  const [summary, setSummary] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+const SUMMARY_LEGAL_NOTE = 'This summary is based only on the health information you are authorized to access. It does not constitute a diagnosis or treatment recommendation.';
 
-  const handleSummarize = () => {
+function outcomeToPlainText(outcome: PatientSummaryOutcome): string {
+  if (outcome.kind === 'fallback') return outcome.text;
+
+  const { data } = outcome;
+  const lines: string[] = ['PATIENT CARE SUMMARY', ''];
+  lines.push('Summary:', data.summary, '');
+
+  const section = (title: string, items: string[]) => {
+    if (items.length === 0) return;
+    lines.push(`${title}:`);
+    items.forEach((item) => lines.push(`  • ${item}`));
+    lines.push('');
+  };
+
+  section('Relevant history', data.relevantHistory);
+  section('Current medications', data.medications);
+  section('Known allergies', data.allergies);
+  section('Recent visits', data.recentVisits);
+  section('Active referrals', data.activeReferrals);
+  section('Important information to verify', data.itemsToVerify);
+  section('Limitations', data.limitations);
+
+  lines.push(outcome.kind === 'ai' ? outcome.disclaimer : outcome.notice);
+  lines.push(SUMMARY_LEGAL_NOTE);
+  return lines.join('\n');
+}
+
+function AICopilot({ passport, permission, activeReferrals }: {
+  passport: HealthPassport;
+  permission: AccessPermission | null | undefined;
+  activeReferrals: Referral[];
+}) {
+  const [outcome, setOutcome] = useState<PatientSummaryOutcome | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const handleGenerate = async () => {
+    if (!permission) return; // Section 2: never request AI without an existing permission.
     setLoading(true);
-    setTimeout(() => {
-      const result = summarizePatientRecord(passport, sharedSections, { reason });
-      setSummary(result);
-      setLoading(false);
-    }, 800);
+    setCopied(false);
+
+    const authorizedPayload = buildAuthorizedPassportPayload(passport, permission);
+    // Minimal referral context — only the four fields the summary needs,
+    // never patient/facility identifiers (the request is already scoped).
+    const referralContext = activeReferrals.map((r) => ({
+      requiredService: r.requiredService,
+      reason: r.reason,
+      status: r.status,
+      priority: r.priority,
+    }));
+
+    const result = await requestPatientSummary({
+      authorizedPayload,
+      context: { reasonForVisit: activeReferrals[0]?.reason, activeReferrals: referralContext },
+      deterministicPassport: passport,
+      sharedSections: permission.sharedSections,
+    });
+
+    setOutcome(result);
+    setLoading(false);
+  };
+
+  const handleCopy = async () => {
+    if (!outcome) return;
+    try {
+      await navigator.clipboard.writeText(outcomeToPlainText(outcome));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard access can be denied by the browser — not a functional failure.
+    }
   };
 
   return (
     <div className="cp-card p-5">
-      <div className="flex items-center gap-2 mb-3">
+      <div className="flex items-center gap-2 mb-1">
         <Sparkles className="w-4 h-4 text-teal-600" />
-        <h3 className="font-semibold text-slate-900 text-sm">AI Worker Copilot</h3>
+        <h3 className="font-semibold text-slate-900 text-sm">AI Copilot — Summarize Relevant Patient Information</h3>
       </div>
-      <p className="text-sm text-slate-500 mb-3">Generate a concise structured summary based only on the authorized patient record.</p>
-      <button onClick={handleSummarize} disabled={loading} className="cp-btn-secondary text-sm">
-        <Sparkles className="w-3.5 h-3.5" />
-        {loading ? 'Summarizing...' : 'Summarize relevant patient information'}
-      </button>
-      {summary && (
-        <pre className="mt-3 p-3 rounded-lg bg-slate-50 text-xs text-slate-700 whitespace-pre-wrap font-mono leading-relaxed">{summary}</pre>
+      <p className="text-sm text-slate-500 mb-3">Quickly understand the patient's authorized health information.</p>
+
+      {!permission ? (
+        <p className="text-sm text-slate-400">No authorized health information available.</p>
+      ) : (
+        <>
+          <div className="flex items-center gap-2 flex-wrap">
+            {!outcome && (
+              <button onClick={handleGenerate} disabled={loading} className="cp-btn-secondary text-sm">
+                <Sparkles className="w-3.5 h-3.5" />
+                {loading ? 'Analyzing authorized records...' : 'Generate Summary'}
+              </button>
+            )}
+            {outcome && (
+              <>
+                <button onClick={handleGenerate} disabled={loading} className="cp-btn-secondary text-sm">
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  {loading ? 'Analyzing authorized records...' : 'Regenerate'}
+                </button>
+                {!loading && (
+                  <button onClick={handleCopy} className="cp-btn-secondary text-sm">
+                    {copied ? <CopyCheck className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copied ? 'Copied' : 'Copy Summary'}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+
+          {outcome && (
+            <div className="mt-4">
+              <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
+                <p className="text-sm font-medium text-slate-900">
+                  {outcome.kind === 'fallback' ? 'Deterministic summary' : 'AI-generated summary'}
+                </p>
+                {outcome.kind === 'ai' && <AiDisclaimerBadge />}
+                {outcome.kind === 'mock' && <AiMockBadge />}
+                {outcome.kind === 'fallback' && <DeterministicFallbackBadge />}
+              </div>
+
+              {outcome.kind === 'fallback' ? (
+                <pre className="p-3 rounded-lg bg-slate-50 text-xs text-slate-700 whitespace-pre-wrap font-mono leading-relaxed">{outcome.text}</pre>
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-sm text-slate-700">{outcome.data.summary}</p>
+                  <SummarySection title="Relevant history" items={outcome.data.relevantHistory} />
+                  <SummarySection title="Current medications" items={outcome.data.medications} />
+                  <SummarySection title="Known allergies" items={outcome.data.allergies} />
+                  <SummarySection title="Recent visits" items={outcome.data.recentVisits} />
+                  <SummarySection title="Active referrals" items={outcome.data.activeReferrals} />
+                  <SummarySection title="Important information to verify" items={outcome.data.itemsToVerify} />
+                  {outcome.data.limitations.length > 0 && (
+                    <p className="text-xs text-slate-400">Not included: {outcome.data.limitations.join(' ')}</p>
+                  )}
+                </div>
+              )}
+
+              <AiPrivacyFootnote />
+            </div>
+          )}
+        </>
       )}
+    </div>
+  );
+}
+
+function SummarySection({ title, items }: { title: string; items: string[] }) {
+  if (items.length === 0) return null;
+  return (
+    <div>
+      <p className="text-xs text-slate-500 font-medium uppercase tracking-wide mb-1">{title}</p>
+      <ul className="space-y-1">
+        {items.map((item, i) => (
+          <li key={i} className="text-sm text-slate-700 flex gap-2">
+            <span className="text-slate-300">•</span>
+            <span>{item}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
