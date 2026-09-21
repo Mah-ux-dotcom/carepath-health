@@ -9,7 +9,7 @@
 /** Every AI-assisted surface CarePath plans to add. Adding a feature here
  * does not enable it — each one is wired up independently in a later phase. */
 export type AiFeature =
-  | 'intent-suggestion'
+  | 'care-intent-assist'
   | 'summary-assist'
   | 'referral-assist'
   | 'journey-narrator'

@@ -9,6 +9,7 @@
 
 import type { AiProvider, AiProviderResult } from './types.ts';
 import { buildMockStructuredSummary } from '../features/summaryAssist.ts';
+import { buildMockCareIntentResult } from '../features/careIntentAssist.ts';
 
 const MOCK_NOTICE = 'Demo/mock response — no real AI model was called.';
 
@@ -22,6 +23,15 @@ export function mockProvider(): AiProvider {
           provider: 'mock',
           disclaimer: MOCK_NOTICE,
           result: buildMockStructuredSummary(payload),
+        };
+      }
+
+      if (feature === 'care-intent-assist') {
+        return {
+          feature,
+          provider: 'mock',
+          disclaimer: MOCK_NOTICE,
+          result: buildMockCareIntentResult(payload),
         };
       }
 

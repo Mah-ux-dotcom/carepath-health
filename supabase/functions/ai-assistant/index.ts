@@ -17,7 +17,7 @@ import { getProvider } from './providers/index.ts';
 // list (rather than importing across the frontend/function boundary) so
 // this function stays a self-contained, independently deployable unit.
 const KNOWN_FEATURES = [
-  'intent-suggestion',
+  'care-intent-assist',
   'summary-assist',
   'referral-assist',
   'journey-narrator',

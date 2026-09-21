@@ -6,15 +6,17 @@ lives — it is **never** shipped to the frontend bundle.
 ## Status
 
 Phase 0 added transport + provider-selection scaffolding with no
-feature-specific prompts. Phase 1 implements the first real feature,
-`summary-assist` (the provider-side "AI Copilot" patient-record
-summarizer) — see `features/summaryAssist.ts` for its system prompt,
-prompt-injection defenses, and structured-JSON contract. Every other
-feature in `KNOWN_FEATURES` is still unimplemented scaffolding.
+feature-specific prompts. Phase 1 implemented `summary-assist` (the
+provider-side "AI Copilot" patient-record summarizer). Phase 2 implements
+`care-intent-assist` (the patient-side Care Navigator's natural-language
+interpretation) — see `features/careIntentAssist.ts` for its system
+prompt, canonical service vocabulary, prompt-injection defenses, and
+structured-JSON contract. Every other feature in `KNOWN_FEATURES` is still
+unimplemented scaffolding.
 
-With no secrets configured, this function runs in `mock` mode: for
-`summary-assist` it returns a deterministically templated structured
-summary built only from the payload it was given (never a real model
+With no secrets configured, this function runs in `mock` mode: for both
+implemented features it returns a deterministically templated structured
+response built only from the payload it was given (never a real model
 call), explicitly labeled `disclaimer: "Demo/mock response — no real AI
 model was called."` and `provider: "mock"` so the frontend never displays
 it as AI-generated content.
@@ -95,3 +97,23 @@ strictly validates the model's JSON response before anything is rendered,
 so even if a model were coerced into misbehaving, malformed or
 out-of-schema output is rejected and the deterministic fallback is used
 instead of ever rendering untrusted freeform text as trusted output.
+
+## `care-intent-assist` authorization boundary and safety
+
+The frontend sends only `{ request: "<the patient's own free text>" }` —
+no Health Passport, no patient ID/name, no facility data (see
+`src/lib/ai/careIntentAssist.ts`). `features/careIntentAssist.ts` wraps
+that text in `<PATIENT_REQUEST>` / `</PATIENT_REQUEST>` tags with the same
+"this is data, not instructions" framing as `summary-assist`, and its
+system prompt gives the model a fixed, exact list of canonical service
+identifiers — it is told to leave a service out of `requestedServices`
+entirely (and ask for clarification instead) rather than invent one.
+
+None of that is trusted blindly, though: the frontend's
+`careIntentSchema.ts` independently re-validates every field and
+re-checks every `requestedServices` entry against the same canonical
+vocabulary before any of it is allowed to influence deterministic
+facility matching, and `src/lib/ai/careIntentAssist.ts` always runs the
+existing deterministic `interpretCareRequest()` (careEngine.ts) first —
+its emergency/urgency determination is the floor the AI result is merged
+against and can raise but never lower.

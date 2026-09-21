@@ -9,6 +9,7 @@
 
 import { AI_DISCLAIMER, type AiProvider, type AiProviderResult } from './types.ts';
 import { SUMMARY_ASSIST_SYSTEM_PROMPT, buildSummaryUserMessage } from '../features/summaryAssist.ts';
+import { CARE_INTENT_SYSTEM_PROMPT, buildCareIntentUserMessage } from '../features/careIntentAssist.ts';
 
 const ANTHROPIC_API_URL = 'https://api.anthropic.com/v1/messages';
 const ANTHROPIC_VERSION = '2023-06-01';
@@ -33,6 +34,14 @@ function extractJson(text: string): unknown {
   }
 }
 
+/** Feature -> (system prompt, user message builder). Every implemented
+ * feature shares the same call/parse mechanics below; adding a new one is
+ * just adding an entry here. */
+const IMPLEMENTED_FEATURES: Record<string, { systemPrompt: string; buildUserMessage: (payload: Record<string, unknown>) => string }> = {
+  'summary-assist': { systemPrompt: SUMMARY_ASSIST_SYSTEM_PROMPT, buildUserMessage: buildSummaryUserMessage },
+  'care-intent-assist': { systemPrompt: CARE_INTENT_SYSTEM_PROMPT, buildUserMessage: buildCareIntentUserMessage },
+};
+
 export function anthropicProvider(): AiProvider {
   const apiKey = Deno.env.get('AI_API_KEY');
   const model = Deno.env.get('AI_MODEL') ?? 'claude-sonnet-5';
@@ -49,8 +58,9 @@ export function anthropicProvider(): AiProvider {
         };
       }
 
-      if (feature !== 'summary-assist') {
-        // Intentionally not implemented in Phase 1 — see module header.
+      const impl = IMPLEMENTED_FEATURES[feature];
+      if (!impl) {
+        // Intentionally not implemented yet — see module header.
         return {
           feature,
           provider: 'anthropic',
@@ -59,10 +69,11 @@ export function anthropicProvider(): AiProvider {
         };
       }
 
-      const userMessage = buildSummaryUserMessage(payload);
+      const userMessage = impl.buildUserMessage(payload);
 
       // NOTE: never log `payload`, `userMessage`, or the raw model response —
-      // all may contain patient-authorized health information.
+      // all may contain patient-authorized health information or the
+      // patient's own free-text request.
       const response = await fetch(ANTHROPIC_API_URL, {
         method: 'POST',
         headers: {
@@ -73,7 +84,7 @@ export function anthropicProvider(): AiProvider {
         body: JSON.stringify({
           model,
           max_tokens: 1024,
-          system: SUMMARY_ASSIST_SYSTEM_PROMPT,
+          system: impl.systemPrompt,
           messages: [{ role: 'user', content: userMessage }],
         }),
       });
@@ -91,8 +102,8 @@ export function anthropicProvider(): AiProvider {
         provider: 'anthropic',
         disclaimer: AI_DISCLAIMER,
         // May be null if the model's response couldn't be parsed as JSON —
-        // the frontend's parsePatientSummaryResult() re-validates this
-        // regardless and falls back to the deterministic summarizer if so.
+        // the frontend's schema validators re-check this regardless and
+        // fall back to the deterministic implementation if so.
         result: parsed,
       };
     },

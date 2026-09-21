@@ -14,6 +14,22 @@ export {
   type ActiveReferralSummary,
 } from './summaryAssist';
 export {
+  CANONICAL_SERVICE_CATEGORIES,
+  parseCareIntentResult,
+  parseRawCareIntentResult,
+  normalizeCareIntentResult,
+  type CareIntentResult,
+  type RawCareIntentResult,
+  type CareIntentUrgency,
+  type CarePatientType,
+  type CareIntentConfidence,
+} from './careIntentSchema';
+export {
+  interpretCareRequestWithAi,
+  type CareNavigatorOutcome,
+  type CareNavigatorKind,
+} from './careIntentAssist';
+export {
   AI_DISCLAIMER,
   type AiFeature,
   type AiRequest,

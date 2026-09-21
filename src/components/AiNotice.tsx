@@ -78,3 +78,24 @@ export function AiErrorNotice({ reason }: { reason?: string }) {
     </div>
   );
 }
+
+/** Generic status badge for a feature whose exact wording differs from the
+ * Copilot's (e.g. the Care Navigator's "AI-assisted interpretation —
+ * verify the information below." / "Demo AI mode" / "Deterministic
+ * interpretation — AI unavailable"), while keeping the same visual
+ * language (color + icon per kind) as AiDisclaimerBadge/AiMockBadge/
+ * DeterministicFallbackBadge above. */
+export function AiStatusNote({ kind, text }: { kind: 'ai' | 'mock' | 'fallback'; text: string }) {
+  const style = {
+    ai: { classes: 'bg-teal-50 text-teal-700 border-teal-200', Icon: Sparkles },
+    mock: { classes: 'bg-violet-50 text-violet-700 border-violet-200', Icon: FlaskConical },
+    fallback: { classes: 'bg-slate-100 text-slate-600 border-slate-200', Icon: CloudOff },
+  }[kind];
+  const { Icon } = style;
+  return (
+    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium border ${style.classes}`}>
+      <Icon className="w-3 h-3" />
+      {text}
+    </span>
+  );
+}

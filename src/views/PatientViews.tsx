@@ -9,7 +9,9 @@ import type { PatientPage, Facility, ShareSelection } from '@/types';
 import { FacilityCard } from '@/components/FacilityCard';
 import { CareIntentCard, NavigationRoute, CareJourneyTimeline, EmptyState, MetricCard, DemoDataBadge } from '@/components/Shared';
 import { StatusBadge, SeverityBadge } from '@/components/StatusBadge';
-import { interpretCareRequest } from '@/lib/careEngine';
+import { AiStatusNote } from '@/components/AiNotice';
+import { interpretCareRequest, matchFacilitiesForServiceCategories } from '@/lib/careEngine';
+import { interpretCareRequestWithAi, type CareNavigatorOutcome } from '@/lib/ai';
 
 const navItems: { id: PatientPage; label: string; icon: React.ReactNode }[] = [
   { id: 'home', label: 'Home', icon: <Home className="w-4 h-4" /> },
@@ -467,11 +469,20 @@ function FindCareView({ selectedFacility, setSelectedFacility }: {
   const [loading, setLoading] = useState(false);
   const [filterService, setFilterService] = useState<string>('all');
 
-  const handleSearch = () => {
-    if (!input.trim()) return;
+  // Care Navigator AI interpretation — a separate, additive async request.
+  // It never blocks or replaces the deterministic search above: `intent`
+  // (and the facilities it matches) is set exactly as before regardless of
+  // whether this succeeds, times out, or the AI backend isn't configured.
+  const [navOutcome, setNavOutcome] = useState<CareNavigatorOutcome | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+
+  const handleSearch = (rawText?: string) => {
+    const text = rawText ?? input;
+    if (!text.trim()) return;
     setLoading(true);
+    setNavOutcome(null);
     setTimeout(() => {
-      const result = interpretCareRequest(input);
+      const result = interpretCareRequest(text);
       setIntent(result);
       const reqId = `req-${Date.now()}`;
       dispatch({
@@ -479,18 +490,44 @@ function FindCareView({ selectedFacility, setSelectedFacility }: {
         request: {
           id: reqId,
           patientId: state.currentPatientId,
-          rawInput: input,
+          rawInput: text,
           intent: result,
           createdAt: new Date().toISOString(),
         },
       });
       setLoading(false);
     }, 600);
+
+    setAiLoading(true);
+    interpretCareRequestWithAi(text).then((outcome) => {
+      setNavOutcome(outcome);
+      setAiLoading(false);
+    });
   };
+
+  const handleClarify = (answer: string) => {
+    const combined = `${input}. ${answer}`.trim();
+    setInput(combined);
+    handleSearch(combined);
+  };
+
+  // The Care Navigator's canonical, deterministically-verified services
+  // (never trusted AI text) drive an upgraded multi-service match when
+  // available; with a single category this is exactly equivalent to the
+  // original single-service filter below, so nothing changes when the AI
+  // layer is unavailable — see matchFacilitiesForServiceCategories.
+  const canonicalServices = navOutcome && !navOutcome.structured.clarificationNeeded
+    ? navOutcome.structured.requestedServices
+    : [];
+  const canonicalMatchIds = canonicalServices.length > 0
+    ? new Set(matchFacilitiesForServiceCategories(state.facilities, state.services, canonicalServices).map((f) => f.id))
+    : null;
 
   const matchingService = intent ? state.services.find((s) => s.category === intent.serviceCategory) : null;
   const matchingFacilities = state.facilities.filter((f) => {
-    if (intent && matchingService) {
+    if (canonicalMatchIds) {
+      if (!canonicalMatchIds.has(f.id)) return false;
+    } else if (intent && matchingService) {
       if (!f.serviceIds.includes(matchingService.id)) return false;
     }
     if (filterService !== 'all' && !f.serviceIds.includes(filterService)) return false;
@@ -512,7 +549,7 @@ function FindCareView({ selectedFacility, setSelectedFacility }: {
           value={input}
           onChange={(e) => setInput(e.target.value)}
         />
-        <button onClick={handleSearch} disabled={!input.trim() || loading} className="cp-btn-primary mt-3 w-full sm:w-auto">
+        <button onClick={() => handleSearch()} disabled={!input.trim() || loading} className="cp-btn-primary mt-3 w-full sm:w-auto">
           <SearchIcon className="w-4 h-4" />
           {loading ? 'Searching...' : 'Find Care'}
         </button>
@@ -534,11 +571,29 @@ function FindCareView({ selectedFacility, setSelectedFacility }: {
         />
       )}
 
+      {aiLoading && (
+        <div className="cp-card p-5 flex items-center gap-3">
+          <div className="w-5 h-5 border-2 border-teal-600 border-t-transparent rounded-full animate-spin flex-shrink-0" />
+          <p className="text-sm text-slate-500">Understanding your request…</p>
+        </div>
+      )}
+
+      {navOutcome && !aiLoading && navOutcome.structured.clarificationNeeded && (
+        <ClarificationCard
+          question={navOutcome.structured.clarificationQuestion}
+          onSubmit={handleClarify}
+        />
+      )}
+
+      {navOutcome && !aiLoading && !navOutcome.structured.clarificationNeeded && (
+        <CareNavigatorInterpretationCard outcome={navOutcome} services={state.services} />
+      )}
+
       {intent && !loading && (
         <div>
           <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
             <h2 className="font-semibold text-slate-900">
-              Matching Facilities {matchingFacilities.length > 0 && <span className="text-slate-400 font-normal">({matchingFacilities.length})</span>}
+              {canonicalMatchIds ? 'Facilities matching your care needs' : 'Matching Facilities'} {matchingFacilities.length > 0 && <span className="text-slate-400 font-normal">({matchingFacilities.length})</span>}
             </h2>
             <select className="text-sm cp-input py-1.5 w-auto" value={filterService} onChange={(e) => setFilterService(e.target.value)}>
               <option value="all">All services</option>
@@ -576,6 +631,95 @@ function FindCareView({ selectedFacility, setSelectedFacility }: {
           message="Describe what healthcare you need above and we'll match you with nearby facilities."
         />
       )}
+    </div>
+  );
+}
+
+const PATIENT_TYPE_LABELS: Record<string, string> = {
+  maternal: 'Maternal',
+  child: 'Child',
+  adult: 'Adult',
+  general: 'General',
+};
+
+function CareNavigatorInterpretationCard({ outcome, services }: {
+  outcome: CareNavigatorOutcome;
+  services: { category: string; name: string }[];
+}) {
+  const { structured, kind, disclaimerOrNotice } = outcome;
+  const serviceLabel = (category: string) => services.find((s) => s.category === category)?.name ?? category;
+
+  return (
+    <div className="cp-card p-5">
+      <div className="flex items-start justify-between gap-3 mb-3 flex-wrap">
+        <div>
+          <p className="text-xs text-slate-500 font-medium uppercase tracking-wide mb-1">Care needed</p>
+          <h3 className="font-semibold text-slate-900 text-lg">{structured.careIntent}</h3>
+        </div>
+        <AiStatusNote kind={kind} text={disclaimerOrNotice} />
+      </div>
+
+      {structured.requestedServices.length > 0 && (
+        <div className="mb-3">
+          <p className="text-xs text-slate-500 font-medium uppercase tracking-wide mb-1">Services</p>
+          <ul className="space-y-1">
+            {structured.requestedServices.map((cat) => (
+              <li key={cat} className="text-sm text-slate-700 flex gap-2">
+                <span className="text-slate-300">•</span>
+                <span>{serviceLabel(cat)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {structured.unresolvedServices.length > 0 && (
+        <p className="text-xs text-slate-400 mb-3">
+          Not recognized as a specific service: {structured.unresolvedServices.join(', ')}
+        </p>
+      )}
+
+      <div className="flex flex-wrap gap-4">
+        {structured.patientType && (
+          <div>
+            <p className="text-xs text-slate-500 font-medium uppercase tracking-wide mb-1">Patient type</p>
+            <p className="text-sm text-slate-700">{PATIENT_TYPE_LABELS[structured.patientType] ?? structured.patientType}</p>
+          </div>
+        )}
+        <div>
+          <p className="text-xs text-slate-500 font-medium uppercase tracking-wide mb-1">Urgency</p>
+          <StatusBadge status={structured.urgency} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ClarificationCard({ question, onSubmit }: { question: string | null; onSubmit: (answer: string) => void }) {
+  const [answer, setAnswer] = useState('');
+
+  return (
+    <div className="cp-card p-5 border-amber-200 bg-amber-50/40">
+      <h3 className="font-semibold text-slate-900">Help us find the right care</h3>
+      <p className="text-sm text-slate-600 mt-1">I can help with that, but I need a little more information.</p>
+      {question && (
+        <p className="text-sm text-slate-700 mt-2"><span className="text-slate-500">Question: </span>{question}</p>
+      )}
+      <div className="flex flex-col sm:flex-row gap-2 mt-3">
+        <input
+          className="cp-input"
+          value={answer}
+          onChange={(e) => setAnswer(e.target.value)}
+          placeholder="Type your answer..."
+        />
+        <button
+          onClick={() => answer.trim() && onSubmit(answer.trim())}
+          disabled={!answer.trim()}
+          className="cp-btn-primary sm:w-auto"
+        >
+          Continue
+        </button>
+      </div>
     </div>
   );
 }
