@@ -11,7 +11,7 @@ import { CareIntentCard, NavigationRoute, CareJourneyTimeline, EmptyState, Metri
 import { StatusBadge, SeverityBadge } from '@/components/StatusBadge';
 import { AiStatusNote } from '@/components/AiNotice';
 import { interpretCareRequest, matchFacilitiesForServiceCategories } from '@/lib/careEngine';
-import { interpretCareRequestWithAi, type CareNavigatorOutcome } from '@/lib/ai';
+import { interpretCareRequestWithAi, type CareNavigatorOutcome, askNavigationQuestion, type NavigationQaOutcome } from '@/lib/ai';
 
 const navItems: { id: PatientPage; label: string; icon: React.ReactNode }[] = [
   { id: 'home', label: 'Home', icon: <Home className="w-4 h-4" /> },
@@ -729,6 +729,16 @@ function NavigationView({ selectedFacility, setSelectedFacility }: { selectedFac
   const { state } = useApp();
   const [selectedServiceId, setSelectedServiceId] = useState<string>('');
 
+  // Grounded Navigation Q&A — a separate, additive concern, declared here
+  // (not after the early return below) so this component's hook order
+  // stays stable across the "no facility selected" <-> "facility
+  // selected" transition. It never changes what the rest of this view
+  // renders; it only answers ad hoc questions about the same facility's
+  // existing canonical data.
+  const [question, setQuestion] = useState('');
+  const [qaOutcome, setQaOutcome] = useState<NavigationQaOutcome | null>(null);
+  const [qaLoading, setQaLoading] = useState(false);
+
   if (!selectedFacility) {
     return (
       <div className="space-y-6">
@@ -753,6 +763,14 @@ function NavigationView({ selectedFacility, setSelectedFacility }: { selectedFac
   const facilityServices = state.services.filter((s) => selectedFacility.serviceIds.includes(s.id));
   const service = facilityServices.find((s) => s.id === selectedServiceId) ?? facilityServices[0];
   const matchingDept = selectedFacility.departments.find((d) => service && d.serviceIds.includes(service.id));
+
+  const handleAsk = async () => {
+    if (!question.trim()) return;
+    setQaLoading(true);
+    const outcome = await askNavigationQuestion({ question, facility: selectedFacility, services: state.services });
+    setQaOutcome(outcome);
+    setQaLoading(false);
+  };
 
   return (
     <div className="space-y-6">
@@ -804,6 +822,63 @@ function NavigationView({ selectedFacility, setSelectedFacility }: { selectedFac
         </div>
       ) : (
         <EmptyState icon={<MapPin className="w-6 h-6" />} title="No department found" message="This facility may not have a department mapped for this service yet." />
+      )}
+
+      <div className="cp-card p-5">
+        <h2 className="font-semibold text-slate-900 mb-1">Ask about this facility</h2>
+        <p className="text-sm text-slate-500 mb-3">Ask a simple question and we'll answer using this facility's own navigation data.</p>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            className="cp-input"
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            placeholder="e.g. Where do I go for an ultrasound?"
+          />
+          <button onClick={handleAsk} disabled={!question.trim() || qaLoading} className="cp-btn-primary sm:w-auto">
+            {qaLoading ? 'Thinking...' : 'Ask'}
+          </button>
+        </div>
+
+        {qaOutcome && !qaLoading && (
+          <NavigationQaCard outcome={qaOutcome} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function NavigationQaCard({ outcome }: { outcome: NavigationQaOutcome }) {
+  const { result, kind } = outcome;
+
+  return (
+    <div className="mt-4 pt-4 border-t border-slate-100">
+      <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+        <h3 className="font-semibold text-slate-900 text-sm">Navigation Assistant</h3>
+        {kind === 'ai' && <AiStatusNote kind="ai" text="AI-assisted navigation — verify against facility signage." />}
+        {kind === 'mock' && <AiStatusNote kind="mock" text="Demo AI mode — no real AI model was called." />}
+        {kind === 'fallback' && <AiStatusNote kind="fallback" text="Deterministic navigation — AI unavailable" />}
+      </div>
+
+      {result.clarificationNeeded ? (
+        <p className="text-sm text-slate-600">{result.clarificationQuestion ?? 'Could you rephrase your question?'}</p>
+      ) : (
+        <>
+          <p className="font-medium text-slate-900">{result.destinationLabel}</p>
+          <p className="text-sm text-slate-500 mt-0.5">
+            {result.building} → Floor {result.floor} → Room {result.room}
+          </p>
+          {result.answer && <p className="text-sm text-slate-600 mt-2">{result.answer}</p>}
+          {result.routeSteps.length > 0 && (
+            <div className="mt-3">
+              <p className="text-xs text-slate-500 font-medium uppercase tracking-wide mb-1">Route</p>
+              <ol className="space-y-1 list-decimal list-inside">
+                {result.routeSteps.map((step, i) => (
+                  <li key={i} className="text-sm text-slate-700">{step}</li>
+                ))}
+              </ol>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

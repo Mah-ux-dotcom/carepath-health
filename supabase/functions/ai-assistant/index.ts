@@ -21,7 +21,7 @@ const KNOWN_FEATURES = [
   'summary-assist',
   'referral-draft-assist',
   'journey-narrator',
-  'navigation-assistant',
+  'navigation-qa',
 ];
 
 function json(data: unknown, status = 200): Response {

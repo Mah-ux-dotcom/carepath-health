@@ -47,6 +47,23 @@ export {
   type AvailableDestination,
 } from './referralDraftAssist';
 export {
+  parseNavigationAnswerResult,
+  parseRawNavigationAnswerResult,
+  canonicalizeNavigationServiceId,
+  type RawNavigationAnswerResult,
+  type NavDestinationType,
+} from './navigationQaSchema';
+export {
+  askNavigationQuestion,
+  buildNavigationGroundingContext,
+  resolveDestination,
+  buildRouteSteps,
+  type NavigationAnswer,
+  type NavigationQaOutcome,
+  type NavigationQaKind,
+  type NavigationGroundingContext,
+} from './navigationQaAssist';
+export {
   AI_DISCLAIMER,
   type AiFeature,
   type AiRequest,

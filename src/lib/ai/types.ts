@@ -13,7 +13,7 @@ export type AiFeature =
   | 'summary-assist'
   | 'referral-draft-assist'
   | 'journey-narrator'
-  | 'navigation-assistant';
+  | 'navigation-qa';
 
 /** Request sent to the ai-assistant Edge Function. `payload` must already be
  * minimized to only what the caller is authorized to see — see

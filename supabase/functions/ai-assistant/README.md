@@ -9,15 +9,17 @@ Phase 0 added transport + provider-selection scaffolding with no
 feature-specific prompts. Phase 1 implemented `summary-assist` (the
 provider-side "AI Copilot" patient-record summarizer). Phase 2 implemented
 `care-intent-assist` (the patient-side Care Navigator's natural-language
-interpretation). Phase 3 implements `referral-draft-assist` (the
-provider-side Referral Drafting Assistant) — see
-`features/referralDraftAssist.ts` for its system prompt, closed
-destination-list contract, prompt-injection defenses, and structured-JSON
-shape. Every other feature in `KNOWN_FEATURES` is still unimplemented
-scaffolding.
+interpretation). Phase 3 implemented `referral-draft-assist` (the
+provider-side Referral Drafting Assistant). Phase 4 implements
+`navigation-qa` (the grounded Hospital Navigation Q&A assistant) — see
+`features/navigationQa.ts` for its system prompt and structured-JSON
+shape, which deliberately excludes any route/building/room/distance
+field: the model only identifies WHICH canonical destination a question
+is about, never WHERE it is or how to get there. Every other feature in
+`KNOWN_FEATURES` is still unimplemented scaffolding.
 
-With no secrets configured, this function runs in `mock` mode: for both
-implemented features it returns a deterministically templated structured
+With no secrets configured, this function runs in `mock` mode: for every
+implemented feature it returns a deterministically templated structured
 response built only from the payload it was given (never a real model
 call), explicitly labeled `disclaimer: "Demo/mock response — no real AI
 model was called."` and `provider: "mock"` so the frontend never displays
@@ -145,3 +147,29 @@ urgency/emergency floor is computed first and can only be raised, never
 lowered, by the AI's urgency estimate. No code in this function or the
 frontend ever creates or submits a referral — that remains an explicit,
 human-only action in the existing UI.
+
+## `navigation-qa` authorization boundary and safety
+
+The frontend sends `{ question, facility }` only — `facility` is the
+minimal grounding context built by
+`buildNavigationGroundingContext()` (facility name, navigable canonical
+service categories, department/location id+name+building+floor+room, and
+where the facility's one curated route ends). No patient data of any
+kind — no Health Passport, no patient ID/name, no referrals — is ever
+part of this feature's payload, and there is no consent gate to bypass
+because navigation data isn't patient data in the first place.
+
+The response schema (`navigationQaSchema.ts`) is deliberately narrower
+than every other feature's: it has no `routeSteps`, `building`, `floor`,
+`room`, `distance`, or `travelTime` field at all, so a model can't supply
+route/location details even if it tried — those keys are simply never
+read. The model may only claim WHICH canonical destination (a
+`destinationType` + `destinationId`) the question is about.
+`navigationQaAssist.ts`'s `resolveDestination()` independently re-derives
+that claim against the live `facility.departments` /
+`facility.locations` arrays; a `destinationId` that doesn't exist is
+rejected outright (treated exactly like "unknown"), and
+`buildRouteSteps()` is the only thing that ever produces the displayed
+route, built entirely from the facility's own recorded fields (or its one
+curated `navigationRoute` verbatim when it already ends at the resolved
+destination) — never from anything the AI said.

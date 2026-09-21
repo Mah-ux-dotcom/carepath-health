@@ -12,6 +12,7 @@ import { AI_DISCLAIMER, type AiProvider, type AiProviderResult } from './types.t
 import { SUMMARY_ASSIST_SYSTEM_PROMPT, buildSummaryUserMessage } from '../features/summaryAssist.ts';
 import { CARE_INTENT_SYSTEM_PROMPT, buildCareIntentUserMessage } from '../features/careIntentAssist.ts';
 import { REFERRAL_DRAFT_SYSTEM_PROMPT, buildReferralDraftUserMessage } from '../features/referralDraftAssist.ts';
+import { NAVIGATION_QA_SYSTEM_PROMPT, buildNavigationQaUserMessage } from '../features/navigationQa.ts';
 
 const ANTHROPIC_API_URL = 'https://api.anthropic.com/v1/messages';
 const ANTHROPIC_VERSION = '2023-06-01';
@@ -43,6 +44,7 @@ const IMPLEMENTED_FEATURES: Record<string, { systemPrompt: string; buildUserMess
   'summary-assist': { systemPrompt: SUMMARY_ASSIST_SYSTEM_PROMPT, buildUserMessage: buildSummaryUserMessage },
   'care-intent-assist': { systemPrompt: CARE_INTENT_SYSTEM_PROMPT, buildUserMessage: buildCareIntentUserMessage },
   'referral-draft-assist': { systemPrompt: REFERRAL_DRAFT_SYSTEM_PROMPT, buildUserMessage: buildReferralDraftUserMessage },
+  'navigation-qa': { systemPrompt: NAVIGATION_QA_SYSTEM_PROMPT, buildUserMessage: buildNavigationQaUserMessage },
 };
 
 export function anthropicProvider(): AiProvider {
