@@ -2,14 +2,16 @@
 //
 // The API key is read from a server-side secret (Deno.env — set via
 // `supabase secrets set AI_API_KEY=...`) and NEVER returned to the caller
-// or logged. Only "summary-assist" is implemented in Phase 1; every other
-// feature intentionally degrades to a clearly-labeled "not implemented"
-// result rather than throwing, so enabling this provider early cannot
-// break the app for features that haven't shipped yet.
+// or logged. Only the features listed in IMPLEMENTED_FEATURES below are
+// implemented; every other feature intentionally degrades to a
+// clearly-labeled "not implemented" result rather than throwing, so
+// enabling this provider early cannot break the app for features that
+// haven't shipped yet.
 
 import { AI_DISCLAIMER, type AiProvider, type AiProviderResult } from './types.ts';
 import { SUMMARY_ASSIST_SYSTEM_PROMPT, buildSummaryUserMessage } from '../features/summaryAssist.ts';
 import { CARE_INTENT_SYSTEM_PROMPT, buildCareIntentUserMessage } from '../features/careIntentAssist.ts';
+import { REFERRAL_DRAFT_SYSTEM_PROMPT, buildReferralDraftUserMessage } from '../features/referralDraftAssist.ts';
 
 const ANTHROPIC_API_URL = 'https://api.anthropic.com/v1/messages';
 const ANTHROPIC_VERSION = '2023-06-01';
@@ -40,6 +42,7 @@ function extractJson(text: string): unknown {
 const IMPLEMENTED_FEATURES: Record<string, { systemPrompt: string; buildUserMessage: (payload: Record<string, unknown>) => string }> = {
   'summary-assist': { systemPrompt: SUMMARY_ASSIST_SYSTEM_PROMPT, buildUserMessage: buildSummaryUserMessage },
   'care-intent-assist': { systemPrompt: CARE_INTENT_SYSTEM_PROMPT, buildUserMessage: buildCareIntentUserMessage },
+  'referral-draft-assist': { systemPrompt: REFERRAL_DRAFT_SYSTEM_PROMPT, buildUserMessage: buildReferralDraftUserMessage },
 };
 
 export function anthropicProvider(): AiProvider {

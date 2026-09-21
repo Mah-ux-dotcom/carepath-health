@@ -11,7 +11,7 @@
 export type AiFeature =
   | 'care-intent-assist'
   | 'summary-assist'
-  | 'referral-assist'
+  | 'referral-draft-assist'
   | 'journey-narrator'
   | 'navigation-assistant';
 

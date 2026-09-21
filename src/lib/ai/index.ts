@@ -15,6 +15,7 @@ export {
 } from './summaryAssist';
 export {
   CANONICAL_SERVICE_CATEGORIES,
+  canonicalizeServiceCategory,
   parseCareIntentResult,
   parseRawCareIntentResult,
   normalizeCareIntentResult,
@@ -26,9 +27,25 @@ export {
 } from './careIntentSchema';
 export {
   interpretCareRequestWithAi,
+  deterministicFloor,
+  mergeUrgency,
   type CareNavigatorOutcome,
   type CareNavigatorKind,
 } from './careIntentAssist';
+export {
+  parseReferralDraftResult,
+  parseRawReferralDraftResult,
+  normalizeReferralDraftResult,
+  type ReferralDraftResult,
+  type RawReferralDraftResult,
+} from './referralDraftSchema';
+export {
+  requestReferralDraft,
+  type ReferralDraft,
+  type ReferralDraftOutcome,
+  type ReferralDraftKind,
+  type AvailableDestination,
+} from './referralDraftAssist';
 export {
   AI_DISCLAIMER,
   type AiFeature,

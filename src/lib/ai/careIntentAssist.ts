@@ -39,7 +39,11 @@ const URGENCY_RANK: Record<CareIntentUrgency, number> = {
   emergency: 4,
 };
 
-function deterministicFloor(det: CareIntent): CareIntentUrgency {
+/** Exported so every AI feature that estimates urgency from free text (the
+ * Care Navigator here, the Referral Drafting Assistant in Phase 3) shares
+ * one implementation of "the deterministic scan is the floor" — never two
+ * copies of the same safety-critical rule. */
+export function deterministicFloor(det: CareIntent): CareIntentUrgency {
   if (det.isEmergency) return 'emergency';
   if (det.urgency === 'urgent') return 'urgent'; // careEngine's "concerning wording" bump
   return 'routine';
@@ -48,7 +52,7 @@ function deterministicFloor(det: CareIntent): CareIntentUrgency {
 /** AI may raise urgency (increase caution). It may never lower it below
  * what the deterministic scan already established — this is the literal
  * enforcement of "deterministic emergency check has final authority." */
-function mergeUrgency(det: CareIntent, aiUrgency: CareIntentUrgency): CareIntentUrgency {
+export function mergeUrgency(det: CareIntent, aiUrgency: CareIntentUrgency): CareIntentUrgency {
   const floor = deterministicFloor(det);
   return URGENCY_RANK[aiUrgency] > URGENCY_RANK[floor] ? aiUrgency : floor;
 }

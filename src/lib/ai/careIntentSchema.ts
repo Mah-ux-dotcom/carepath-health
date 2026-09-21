@@ -167,7 +167,11 @@ function normalizeKey(raw: string): string {
   return raw.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
 }
 
-function canonicalizeService(raw: string): ServiceCategory | null {
+/** Exported so other AI features (e.g. the referral drafting assistant)
+ * can canonicalize a single service string the same way, without copying
+ * the synonym table — a second copy would itself become a competing
+ * source of truth. */
+export function canonicalizeServiceCategory(raw: string): ServiceCategory | null {
   const key = normalizeKey(raw);
   if ((CANONICAL_SERVICE_CATEGORIES as readonly string[]).includes(key)) return key as ServiceCategory;
   return SERVICE_SYNONYMS[key] ?? null;
@@ -180,7 +184,7 @@ export function normalizeCareIntentResult(raw: RawCareIntentResult): CareIntentR
   const unresolvedServices: string[] = [];
 
   for (const entry of raw.requestedServices) {
-    const canonical = canonicalizeService(entry);
+    const canonical = canonicalizeServiceCategory(entry);
     if (canonical) {
       if (!requestedServices.includes(canonical)) requestedServices.push(canonical);
     } else {

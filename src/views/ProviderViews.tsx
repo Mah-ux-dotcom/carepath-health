@@ -9,8 +9,11 @@ import { useApp } from '@/context/AppContext';
 import type { ProviderPage, Referral, Appointment, Facility, ServiceItem, ServiceAvailability, AccessPermission, HealthPassport } from '@/types';
 import { MetricCard, EmptyState, DemoDataBadge, CareJourneyTimeline } from '@/components/Shared';
 import { StatusBadge, ReferralStatusBadge, AppointmentStatusBadge } from '@/components/StatusBadge';
-import { buildAuthorizedPassportPayload, requestPatientSummary, type PatientSummaryOutcome } from '@/lib/ai';
-import { AiDisclaimerBadge, AiMockBadge, DeterministicFallbackBadge, AiPrivacyFootnote } from '@/components/AiNotice';
+import {
+  buildAuthorizedPassportPayload, requestPatientSummary, type PatientSummaryOutcome,
+  requestReferralDraft, type ReferralDraftOutcome, type ReferralDraft,
+} from '@/lib/ai';
+import { AiDisclaimerBadge, AiMockBadge, DeterministicFallbackBadge, AiPrivacyFootnote, AiStatusNote } from '@/components/AiNotice';
 
 const navItems: { id: ProviderPage; label: string; icon: React.ReactNode }[] = [
   { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
@@ -121,7 +124,7 @@ export function ProviderApp({ page, setPage, onSwitchRole, isAdmin }: ProviderAp
       <main className="flex-1 lg:ml-60 pt-14 lg:pt-0 min-w-0">
         <div className="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto">
           {page === 'overview' && <Overview isAdmin={isAdmin} title={title} subtitle={subtitle} setPage={setPage} />}
-          {page === 'patients' && <PatientsView setPage={setPage} />}
+          {page === 'patients' && <PatientsView />}
           {page === 'referrals' && <ReferralsView />}
           {page === 'departments' && <DepartmentsView />}
           {page === 'services' && <ServicesView />}
@@ -239,9 +242,10 @@ function Overview({ isAdmin, title, subtitle, setPage }: { isAdmin: boolean; tit
 }
 
 // --- PATIENTS ---
-function PatientsView({ setPage }: { setPage: (p: ProviderPage) => void }) {
+function PatientsView() {
   const { state } = useApp();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [showCreateReferral, setShowCreateReferral] = useState(false);
 
   const selected = state.patients.find((p) => p.id === selectedId);
   const selectedPassport = selected ? state.passports[selected.id] : null;
@@ -354,10 +358,18 @@ function PatientsView({ setPage }: { setPage: (p: ProviderPage) => void }) {
                   {/* AI Copilot */}
                   <AICopilot passport={selectedPassport} permission={permission} activeReferrals={activeReferralsAtThisFacility} />
 
-                  <button onClick={() => setPage('referrals')} className="cp-btn-primary w-full">
+                  <button onClick={() => setShowCreateReferral(true)} className="cp-btn-primary w-full">
                     <Plus className="w-4 h-4" />
                     Create Referral for {selected.name}
                   </button>
+
+                  {showCreateReferral && (
+                    <CreateReferralModal
+                      onClose={() => setShowCreateReferral(false)}
+                      initialPatientId={selected.id}
+                      lockPatient
+                    />
+                  )}
                 </>
               ) : (
                 <div className="cp-card p-8 text-center">
@@ -630,14 +642,67 @@ function ReferralsView() {
   );
 }
 
-function CreateReferralModal({ onClose }: { onClose: () => void }) {
+const AI_DRAFT_DISCLAIMER = 'AI-generated draft — verify before sending.';
+
+function priorityFromUrgency(urgency: ReferralDraft['urgency']): 'routine' | 'urgent' {
+  return urgency === 'emergency' || urgency === 'urgent' ? 'urgent' : 'routine';
+}
+
+function CreateReferralModal({ onClose, initialPatientId, lockPatient }: {
+  onClose: () => void;
+  initialPatientId?: string;
+  lockPatient?: boolean;
+}) {
   const { state, dispatch } = useApp();
-  const [patientId, setPatientId] = useState(state.patients[0]?.id ?? '');
+  const [patientId, setPatientId] = useState(initialPatientId ?? state.patients[0]?.id ?? '');
   const [reason, setReason] = useState('');
   const [service, setService] = useState('');
   const [facilityId, setFacilityId] = useState(state.facilities[0]?.id ?? '');
   const [priority, setPriority] = useState<'routine' | 'urgent'>('routine');
   const [notes, setNotes] = useState('');
+
+  // Referral Drafting Assistant — a separate, additive concern. Generating
+  // or regenerating a draft never touches the form fields above by
+  // itself; only an explicit "Edit" click copies the draft's suggestions
+  // into them, and only an explicit "Create" click (handleSubmit, below,
+  // completely unchanged) ever creates a referral.
+  const [draftOutcome, setDraftOutcome] = useState<ReferralDraftOutcome | null>(null);
+  const [draftLoading, setDraftLoading] = useState(false);
+
+  const permission = state.accessPermissions.find((p) => p.patientId === patientId && p.facilityId === state.currentFacilityId) ?? null;
+  const passport = state.passports[patientId] ?? null;
+
+  const handleGenerateDraft = async () => {
+    if (!reason.trim()) return;
+    setDraftLoading(true);
+    const authorizedPayload = passport ? buildAuthorizedPassportPayload(passport, permission) : {};
+    const outcome = await requestReferralDraft({
+      reason,
+      authorizedPayload,
+      facilities: state.facilities,
+      services: state.services,
+    });
+    setDraftOutcome(outcome);
+    setDraftLoading(false);
+  };
+
+  const handleApplyDraft = () => {
+    if (!draftOutcome) return;
+    const { draft } = draftOutcome;
+    setReason(draft.reason);
+    if (draft.requestedService) {
+      const svc = state.services.find((s) => s.category === draft.requestedService);
+      setService(svc?.name ?? draft.requestedService);
+    }
+    if (draft.destinationFacilityId) {
+      setFacilityId(draft.destinationFacilityId);
+    }
+    setPriority(priorityFromUrgency(draft.urgency));
+    if (draft.supportingContext.length > 0) {
+      const contextText = draft.supportingContext.map((c) => `• ${c}`).join('\n');
+      setNotes((prev) => (prev.trim() ? `${prev}\n${contextText}` : contextText));
+    }
+  };
 
   const handleSubmit = () => {
     const patient = state.patients.find((p) => p.id === patientId)!;
@@ -667,14 +732,30 @@ function CreateReferralModal({ onClose }: { onClose: () => void }) {
         <div className="space-y-3">
           <div>
             <label className="cp-label">Patient</label>
-            <select className="cp-input" value={patientId} onChange={(e) => setPatientId(e.target.value)}>
+            <select className="cp-input" value={patientId} disabled={lockPatient} onChange={(e) => setPatientId(e.target.value)}>
               {state.patients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </div>
           <div>
-            <label className="cp-label">Reason</label>
-            <input className="cp-input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Ultrasound for pregnancy" />
+            <label className="cp-label">Reason for referral</label>
+            <textarea className="cp-input min-h-[60px]" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Patient needs an ultrasound for a 24-week antenatal scan" />
           </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleGenerateDraft}
+              disabled={!reason.trim() || draftLoading}
+              className="cp-btn-secondary text-sm"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {draftLoading ? 'Drafting referral...' : draftOutcome ? 'Regenerate' : 'Generate Draft'}
+            </button>
+          </div>
+
+          {draftOutcome && !draftLoading && (
+            <ReferralDraftCard outcome={draftOutcome} services={state.services} onEdit={handleApplyDraft} />
+          )}
+
           <div>
             <label className="cp-label">Required service</label>
             <input className="cp-input" value={service} onChange={(e) => setService(e.target.value)} placeholder="e.g. Ultrasound" />
@@ -698,10 +779,68 @@ function CreateReferralModal({ onClose }: { onClose: () => void }) {
           </div>
         </div>
         <div className="flex gap-2 mt-5">
-          <button onClick={handleSubmit} className="cp-btn-primary flex-1">Create</button>
+          <button onClick={handleSubmit} className="cp-btn-primary flex-1">Create Referral</button>
           <button onClick={onClose} className="cp-btn-secondary">Cancel</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+function ReferralDraftCard({ outcome, services, onEdit }: {
+  outcome: ReferralDraftOutcome;
+  services: { category: string; name: string }[];
+  onEdit: () => void;
+}) {
+  const { draft, kind } = outcome;
+  const serviceLabel = (category: string) => services.find((s) => s.category === category)?.name ?? category;
+
+  return (
+    <div className="cp-card p-4 bg-slate-50">
+      <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+        <p className="text-sm font-semibold text-slate-900">AI Referral Draft</p>
+        {kind === 'ai' && <AiStatusNote kind="ai" text={AI_DRAFT_DISCLAIMER} />}
+        {kind === 'mock' && <AiStatusNote kind="mock" text="Demo AI mode — no real AI model was called." />}
+        {kind === 'fallback' && <AiStatusNote kind="fallback" text="Deterministic draft — AI unavailable" />}
+      </div>
+
+      <dl className="text-sm space-y-1.5">
+        <div><dt className="text-slate-500 inline">Reason: </dt><dd className="inline text-slate-800">{draft.reason}</dd></div>
+        <div><dt className="text-slate-500 inline">Requested service: </dt><dd className="inline text-slate-800">{draft.requestedService ? serviceLabel(draft.requestedService) : 'Not determined'}</dd></div>
+        <div>
+          <dt className="text-slate-500 inline">Suggested destination: </dt>
+          <dd className="inline text-slate-800">{draft.destinationFacilityName ?? 'No confident match'}</dd>
+        </div>
+        <div><dt className="text-slate-500 inline">Urgency: </dt><dd className="inline"><StatusBadge status={draft.urgency} /></dd></div>
+      </dl>
+
+      {draft.supportingContext.length > 0 && (
+        <div className="mt-2">
+          <p className="text-xs text-slate-500 font-medium uppercase tracking-wide mb-1">Supporting context</p>
+          <ul className="space-y-0.5">
+            {draft.supportingContext.map((c, i) => (
+              <li key={i} className="text-sm text-slate-700 flex gap-2"><span className="text-slate-300">•</span><span>{c}</span></li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {draft.unresolvedService && (
+        <p className="text-xs text-slate-400 mt-2">Not recognized as a specific service: {draft.unresolvedService}</p>
+      )}
+      {draft.rejectedDestinationNote && (
+        <p className="text-xs text-amber-600 mt-2">{draft.rejectedDestinationNote}</p>
+      )}
+      {draft.clarificationNeeded && draft.clarificationQuestion && (
+        <p className="text-xs text-slate-500 mt-2">To refine this further: {draft.clarificationQuestion}</p>
+      )}
+
+      <p className="text-xs text-slate-400 mt-3">Verify before sending — this draft does not create a referral by itself.</p>
+
+      <button onClick={onEdit} className="cp-btn-secondary text-sm mt-3">
+        Edit
+      </button>
+      <p className="text-xs text-slate-400 mt-1">Copies these suggestions into the fields below so you can adjust them before creating the referral.</p>
     </div>
   );
 }

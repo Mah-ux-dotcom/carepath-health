@@ -7,12 +7,14 @@ lives — it is **never** shipped to the frontend bundle.
 
 Phase 0 added transport + provider-selection scaffolding with no
 feature-specific prompts. Phase 1 implemented `summary-assist` (the
-provider-side "AI Copilot" patient-record summarizer). Phase 2 implements
+provider-side "AI Copilot" patient-record summarizer). Phase 2 implemented
 `care-intent-assist` (the patient-side Care Navigator's natural-language
-interpretation) — see `features/careIntentAssist.ts` for its system
-prompt, canonical service vocabulary, prompt-injection defenses, and
-structured-JSON contract. Every other feature in `KNOWN_FEATURES` is still
-unimplemented scaffolding.
+interpretation). Phase 3 implements `referral-draft-assist` (the
+provider-side Referral Drafting Assistant) — see
+`features/referralDraftAssist.ts` for its system prompt, closed
+destination-list contract, prompt-injection defenses, and structured-JSON
+shape. Every other feature in `KNOWN_FEATURES` is still unimplemented
+scaffolding.
 
 With no secrets configured, this function runs in `mock` mode: for both
 implemented features it returns a deterministically templated structured
@@ -117,3 +119,29 @@ facility matching, and `src/lib/ai/careIntentAssist.ts` always runs the
 existing deterministic `interpretCareRequest()` (careEngine.ts) first —
 its emergency/urgency determination is the floor the AI result is merged
 against and can raise but never lower.
+
+## `referral-draft-assist` authorization boundary and safety
+
+The frontend sends `{ reason, authorized, availableDestinations }` only:
+- `reason` — the provider's own free-text entry.
+- `authorized` — built from the same `buildAuthorizedPassportPayload()`
+  used by `summary-assist`, gated by that provider's actual
+  `accessPermissions` for that patient at their current facility; `{}`
+  when no permission exists. No patient ID or name is ever included.
+- `availableDestinations` — a minimal `{facilityId, name, services}[]`
+  derived from the app's real facility/service data, never the patient's
+  data.
+
+The system prompt gives the model this closed destination list and
+instructs it that `destinationFacilityId` may only be one of those ids or
+null — never an invented name. Regardless, the frontend's
+`referralDraftAssist.ts` independently re-verifies any suggested
+destination against the live `facilities`/`services` arrays before it can
+be applied to a draft (existence AND that the facility actually offers
+the requested service); a suggestion that fails either check is dropped
+and surfaced only as a transparency note, never as a real destination. As
+with `care-intent-assist`, the deterministic `interpretCareRequest()`
+urgency/emergency floor is computed first and can only be raised, never
+lowered, by the AI's urgency estimate. No code in this function or the
+frontend ever creates or submits a referral — that remains an explicit,
+human-only action in the existing UI.

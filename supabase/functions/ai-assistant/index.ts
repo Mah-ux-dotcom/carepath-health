@@ -19,7 +19,7 @@ import { getProvider } from './providers/index.ts';
 const KNOWN_FEATURES = [
   'care-intent-assist',
   'summary-assist',
-  'referral-assist',
+  'referral-draft-assist',
   'journey-narrator',
   'navigation-assistant',
 ];
