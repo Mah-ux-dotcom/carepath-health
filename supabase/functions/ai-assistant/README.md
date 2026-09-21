@@ -10,13 +10,12 @@ feature-specific prompts. Phase 1 implemented `summary-assist` (the
 provider-side "AI Copilot" patient-record summarizer). Phase 2 implemented
 `care-intent-assist` (the patient-side Care Navigator's natural-language
 interpretation). Phase 3 implemented `referral-draft-assist` (the
-provider-side Referral Drafting Assistant). Phase 4 implements
-`navigation-qa` (the grounded Hospital Navigation Q&A assistant) — see
-`features/navigationQa.ts` for its system prompt and structured-JSON
-shape, which deliberately excludes any route/building/room/distance
-field: the model only identifies WHICH canonical destination a question
-is about, never WHERE it is or how to get there. Every other feature in
-`KNOWN_FEATURES` is still unimplemented scaffolding.
+provider-side Referral Drafting Assistant). Phase 4 implemented
+`navigation-qa` (the grounded Hospital Navigation Q&A assistant). Phase 5
+implements `care-journey-assist` (the Care Journey narrator) — see
+`features/careJourneyAssist.ts`. All five features are now implemented;
+this is the final planned feature — `KNOWN_FEATURES` has no more
+unimplemented entries.
 
 With no secrets configured, this function runs in `mock` mode: for every
 implemented feature it returns a deterministically templated structured
@@ -173,3 +172,31 @@ rejected outright (treated exactly like "unknown"), and
 route, built entirely from the facility's own recorded fields (or its one
 curated `navigationRoute` verbatim when it already ends at the resolved
 destination) — never from anything the AI said.
+
+## `care-journey-assist` authorization boundary and safety
+
+The frontend sends `{ journey: { title, steps } }` only —
+`buildCareJourneyGroundingContext()` maps one existing `CareJourney` to
+its title and steps (`id`, `label`, `status`, `date`, `detail`). No
+patient id or name, no unrelated Health Passport/referral/facility data.
+Callers are responsible for only ever handing this function a journey
+the current viewer is already authorized to see (the provider-side call
+site only invokes it when that provider holds a real
+`accessPermissions` grant for that patient — the same Phase 0 gate every
+other provider-facing feature uses); the module itself has no state
+access to enforce that on its own.
+
+This is the strictest authority boundary of any feature so far: the
+completed/current/pending/next-step facts shown in the UI are **always**
+computed directly from the real journey
+(`careJourneyAssist.ts`'s `deriveJourneyGroundTruth`) — never from the
+AI, not even when the AI happens to agree. The model's
+`completedSteps`/`currentStep`/`pendingSteps`/`nextKnownAction` fields
+exist only so `verifyCareJourneyClaims()` can cross-check them against
+that ground truth; if the model references a step id that doesn't exist,
+or claims a status a step doesn't actually have (e.g. calling a pending
+referral "completed"), its entire response — including its `summary`
+prose — is discarded and the deterministic fallback explanation is used
+instead. No code here or in the frontend has any way to create a
+referral/appointment, complete a journey step, or otherwise mutate
+`AppState` — this feature only ever reads a journey and returns text.

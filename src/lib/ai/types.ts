@@ -12,7 +12,7 @@ export type AiFeature =
   | 'care-intent-assist'
   | 'summary-assist'
   | 'referral-draft-assist'
-  | 'journey-narrator'
+  | 'care-journey-assist'
   | 'navigation-qa';
 
 /** Request sent to the ai-assistant Edge Function. `payload` must already be

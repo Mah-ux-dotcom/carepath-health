@@ -20,7 +20,7 @@ const KNOWN_FEATURES = [
   'care-intent-assist',
   'summary-assist',
   'referral-draft-assist',
-  'journey-narrator',
+  'care-journey-assist',
   'navigation-qa',
 ];
 

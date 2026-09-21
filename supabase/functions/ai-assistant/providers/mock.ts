@@ -12,6 +12,7 @@ import { buildMockStructuredSummary } from '../features/summaryAssist.ts';
 import { buildMockCareIntentResult } from '../features/careIntentAssist.ts';
 import { buildMockReferralDraftResult } from '../features/referralDraftAssist.ts';
 import { buildMockNavigationAnswer } from '../features/navigationQa.ts';
+import { buildMockCareJourneyResult } from '../features/careJourneyAssist.ts';
 
 const MOCK_NOTICE = 'Demo/mock response — no real AI model was called.';
 
@@ -52,6 +53,15 @@ export function mockProvider(): AiProvider {
           provider: 'mock',
           disclaimer: MOCK_NOTICE,
           result: buildMockNavigationAnswer(payload),
+        };
+      }
+
+      if (feature === 'care-journey-assist') {
+        return {
+          feature,
+          provider: 'mock',
+          disclaimer: MOCK_NOTICE,
+          result: buildMockCareJourneyResult(payload),
         };
       }
 

@@ -6,12 +6,13 @@ import {
   RefreshCw, Copy, CopyCheck,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
-import type { ProviderPage, Referral, Appointment, Facility, ServiceItem, ServiceAvailability, AccessPermission, HealthPassport } from '@/types';
+import type { ProviderPage, Referral, Appointment, Facility, ServiceItem, ServiceAvailability, AccessPermission, HealthPassport, CareJourney } from '@/types';
 import { MetricCard, EmptyState, DemoDataBadge, CareJourneyTimeline } from '@/components/Shared';
 import { StatusBadge, ReferralStatusBadge, AppointmentStatusBadge } from '@/components/StatusBadge';
 import {
   buildAuthorizedPassportPayload, requestPatientSummary, type PatientSummaryOutcome,
   requestReferralDraft, type ReferralDraftOutcome, type ReferralDraft,
+  explainCareJourney, type CareJourneyAssistOutcome,
 } from '@/lib/ai';
 import { AiDisclaimerBadge, AiMockBadge, DeterministicFallbackBadge, AiPrivacyFootnote, AiStatusNote } from '@/components/AiNotice';
 
@@ -1162,6 +1163,12 @@ function HealthInfoView() {
                 <div key={j.id} className="cp-card p-5">
                   <h3 className="font-medium text-slate-900 mb-3 text-sm">{j.title}</h3>
                   <CareJourneyTimeline steps={j.steps} />
+                  {/* Only offered when this provider actually holds a
+                      permission for this patient — never bypasses Phase 0
+                      authorization even though the timeline above (a
+                      pre-existing behavior, unchanged here) does not
+                      itself gate on it. */}
+                  {permission && <ProviderJourneySummary journey={j} />}
                 </div>
               ))}
               {journeys.length === 0 && <p className="text-sm text-slate-400">No care journeys.</p>}
@@ -1171,6 +1178,43 @@ function HealthInfoView() {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function ProviderJourneySummary({ journey }: { journey: CareJourney }) {
+  const [outcome, setOutcome] = useState<CareJourneyAssistOutcome | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const handleSummarize = async () => {
+    setLoading(true);
+    const result = await explainCareJourney(journey);
+    setOutcome(result);
+    setLoading(false);
+  };
+
+  return (
+    <div className="mt-3 pt-3 border-t border-slate-100">
+      <button onClick={handleSummarize} disabled={loading} className="cp-btn-secondary text-sm">
+        <Sparkles className="w-3.5 h-3.5" />
+        {loading ? 'Summarizing...' : 'Journey Summary'}
+      </button>
+
+      {outcome && !loading && (
+        <div className="mt-3">
+          <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+            <p className="text-sm font-medium text-slate-900">Journey Summary</p>
+            {outcome.kind === 'ai' && <AiStatusNote kind="ai" text="AI-assisted explanation — based only on your recorded care journey." />}
+            {outcome.kind === 'mock' && <AiStatusNote kind="mock" text="Demo AI mode — no real AI model was called." />}
+            {outcome.kind === 'fallback' && <AiStatusNote kind="fallback" text="Deterministic journey summary — AI unavailable" />}
+          </div>
+          <p className="text-sm text-slate-700 mb-2">{outcome.result.summary}</p>
+          <dl className="grid sm:grid-cols-2 gap-2 text-sm">
+            <div><dt className="text-slate-500 inline">Current stage: </dt><dd className="inline text-slate-800">{outcome.result.currentStep?.label ?? 'None recorded'}</dd></div>
+            <div><dt className="text-slate-500 inline">Next recorded action: </dt><dd className="inline text-slate-800">{outcome.result.nextKnownAction?.label ?? 'None recorded'}</dd></div>
+          </dl>
+        </div>
+      )}
     </div>
   );
 }

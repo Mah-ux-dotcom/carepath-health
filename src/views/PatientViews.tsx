@@ -5,13 +5,16 @@ import {
   Search as SearchIcon, Clock, MapPin, Bell,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
-import type { PatientPage, Facility, ShareSelection } from '@/types';
+import type { PatientPage, Facility, ShareSelection, CareJourney } from '@/types';
 import { FacilityCard } from '@/components/FacilityCard';
 import { CareIntentCard, NavigationRoute, CareJourneyTimeline, EmptyState, MetricCard, DemoDataBadge } from '@/components/Shared';
 import { StatusBadge, SeverityBadge } from '@/components/StatusBadge';
 import { AiStatusNote } from '@/components/AiNotice';
 import { interpretCareRequest, matchFacilitiesForServiceCategories } from '@/lib/careEngine';
-import { interpretCareRequestWithAi, type CareNavigatorOutcome, askNavigationQuestion, type NavigationQaOutcome } from '@/lib/ai';
+import {
+  interpretCareRequestWithAi, type CareNavigatorOutcome, askNavigationQuestion, type NavigationQaOutcome,
+  explainCareJourney, type CareJourneyAssistOutcome,
+} from '@/lib/ai';
 
 const navItems: { id: PatientPage; label: string; icon: React.ReactNode }[] = [
   { id: 'home', label: 'Home', icon: <Home className="w-4 h-4" /> },
@@ -899,13 +902,65 @@ function CareJourneyView({ patientId }: { patientId: string }) {
       {journeys.length === 0 ? (
         <EmptyState icon={<Route className="w-6 h-6" />} title="No care journeys yet" message="Your care journey will appear here once you start finding care." />
       ) : (
-        journeys.map((j) => (
-          <div key={j.id} className="cp-card p-5">
-            <h2 className="font-semibold text-slate-900 mb-4">{j.title}</h2>
-            <CareJourneyTimeline steps={j.steps} />
-          </div>
-        ))
+        journeys.map((j) => <CareJourneyCard key={j.id} journey={j} />)
       )}
+    </div>
+  );
+}
+
+function CareJourneyCard({ journey }: { journey: CareJourney }) {
+  const [outcome, setOutcome] = useState<CareJourneyAssistOutcome | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const handleExplain = async () => {
+    setLoading(true);
+    const result = await explainCareJourney(journey);
+    setOutcome(result);
+    setLoading(false);
+  };
+
+  return (
+    <div className="cp-card p-5">
+      <h2 className="font-semibold text-slate-900 mb-4">{journey.title}</h2>
+      <CareJourneyTimeline steps={journey.steps} />
+
+      <div className="mt-5 pt-4 border-t border-slate-100">
+        <h3 className="font-semibold text-slate-900 text-sm mb-1">Understand your care journey</h3>
+        <p className="text-xs text-slate-500 mb-3">Get a plain-language explanation based only on your recorded journey.</p>
+        <button onClick={handleExplain} disabled={loading} className="cp-btn-secondary text-sm">
+          {loading ? 'Thinking...' : 'What happens next?'}
+        </button>
+
+        {outcome && !loading && <CareJourneyExplanationCard outcome={outcome} />}
+      </div>
+    </div>
+  );
+}
+
+function CareJourneyExplanationCard({ outcome }: { outcome: CareJourneyAssistOutcome }) {
+  const { result, kind } = outcome;
+
+  return (
+    <div className="mt-4">
+      <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+        <p className="text-sm font-medium text-slate-900">Your journey, explained</p>
+        {kind === 'ai' && <AiStatusNote kind="ai" text="AI-assisted explanation — based only on your recorded care journey." />}
+        {kind === 'mock' && <AiStatusNote kind="mock" text="Demo AI mode — no real AI model was called." />}
+        {kind === 'fallback' && <AiStatusNote kind="fallback" text="Deterministic journey summary — AI unavailable" />}
+      </div>
+
+      <p className="text-sm text-slate-700 mb-3">{result.summary}</p>
+
+      <div className="grid sm:grid-cols-2 gap-3 text-sm">
+        <div>
+          <p className="text-xs text-slate-500 font-medium uppercase tracking-wide mb-1">Current stage</p>
+          <p className="text-slate-800">{result.currentStep?.label ?? 'None recorded'}</p>
+        </div>
+        <div>
+          <p className="text-xs text-slate-500 font-medium uppercase tracking-wide mb-1">Next recorded step</p>
+          <p className="text-slate-800">{result.nextKnownAction?.label ?? 'No next step has been recorded yet.'}</p>
+        </div>
+      </div>
     </div>
   );
 }

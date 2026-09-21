@@ -64,6 +64,21 @@ export {
   type NavigationGroundingContext,
 } from './navigationQaAssist';
 export {
+  parseCareJourneyResult,
+  parseRawCareJourneyResult,
+  verifyCareJourneyClaims,
+  type RawCareJourneyResult,
+} from './careJourneySchema';
+export {
+  explainCareJourney,
+  buildCareJourneyGroundingContext,
+  type CareJourneyExplanation,
+  type CareJourneyAssistOutcome,
+  type CareJourneyAssistKind,
+  type JourneyStepRef,
+  type CareJourneyGroundingContext,
+} from './careJourneyAssist';
+export {
   AI_DISCLAIMER,
   type AiFeature,
   type AiRequest,
