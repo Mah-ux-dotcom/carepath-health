@@ -136,12 +136,11 @@ export function ProviderApp({ page, setPage, onSwitchRole, isAdmin }: ProviderAp
 }
 
 // --- OVERVIEW ---
-function Overview({ isAdmin, title, subtitle, setPage }: { isAdmin: boolean; title: string; subtitle: string; setPage: (p: ProviderPage) => void }) {
+function Overview({ title, subtitle, setPage }: { isAdmin: boolean; title: string; subtitle: string; setPage: (p: ProviderPage) => void }) {
   const { state } = useApp();
   const facility = state.facilities.find((f) => f.id === state.currentFacilityId)!;
   const todaysAppts = state.appointments.filter((a) => a.facilityId === facility.id);
   const pendingReferrals = state.referrals.filter((r) => r.destinationFacilityId === facility.id && r.status === 'pending');
-  const acceptedReferrals = state.referrals.filter((r) => r.destinationFacilityId === facility.id && r.status === 'accepted');
   const activeJourneys = state.careJourneys.filter((j) => j.steps.some((s) => s.status === 'current'));
   const awaitingCare = state.patientFlow.reduce((sum, p) => sum + p.count, 0);
 

@@ -7,7 +7,7 @@ import {
 import { useApp } from '@/context/AppContext';
 import type { PatientPage, Facility, ShareSelection } from '@/types';
 import { FacilityCard } from '@/components/FacilityCard';
-import { CareIntentCard, NavigationRoute, CareJourneyTimeline, EmptyState, MetricCard, DemoDataBadge } from '@/components/Shared';
+import { CareIntentCard, NavigationRoute, CareJourneyTimeline, EmptyState, DemoDataBadge } from '@/components/Shared';
 import { StatusBadge, SeverityBadge } from '@/components/StatusBadge';
 import { interpretCareRequest } from '@/lib/careEngine';
 
