@@ -58,11 +58,12 @@ export function ProviderApp({ page, setPage, onSwitchRole, isAdmin }: ProviderAp
           </div>
           <p className="text-xs text-slate-400 pl-10">{isAdmin ? 'Administrator' : 'Provider'}</p>
         </div>
-        <nav className="flex-1 p-3 space-y-0.5 overflow-y-auto">
+        <nav className="flex-1 p-3 space-y-0.5 overflow-y-auto" aria-label="Primary navigation">
           {navItems.map((item) => (
             <button
               key={item.id}
               onClick={() => setPage(item.id)}
+              aria-current={page === item.id ? 'page' : undefined}
               className={page === item.id ? 'cp-nav-link-active w-full' : 'cp-nav-link w-full'}
             >
               {item.icon}
@@ -91,8 +92,12 @@ export function ProviderApp({ page, setPage, onSwitchRole, isAdmin }: ProviderAp
             </div>
             <span className="font-bold text-slate-900">CarePath</span>
           </div>
-          <button onClick={() => setMobileNavOpen(!mobileNavOpen)} className="p-1.5 rounded-md text-slate-600 hover:bg-slate-100">
-            <span className="sr-only">Menu</span>
+          <button
+            onClick={() => setMobileNavOpen(!mobileNavOpen)}
+            aria-label="Toggle navigation menu"
+            aria-expanded={mobileNavOpen}
+            className="p-1.5 rounded-md text-slate-600 hover:bg-slate-100"
+          >
             <div className="space-y-1">
               <div className="w-5 h-0.5 bg-slate-600" />
               <div className="w-5 h-0.5 bg-slate-600" />
@@ -101,7 +106,7 @@ export function ProviderApp({ page, setPage, onSwitchRole, isAdmin }: ProviderAp
           </button>
         </div>
         {mobileNavOpen && (
-          <nav className="p-3 border-t border-slate-100 grid grid-cols-3 gap-1 max-h-[70vh] overflow-y-auto">
+          <nav className="p-3 border-t border-slate-100 grid grid-cols-3 gap-1 max-h-[70vh] overflow-y-auto" aria-label="Mobile navigation">
             {navItems.map((item) => (
               <button
                 key={item.id}
@@ -727,9 +732,15 @@ function CreateReferralModal({ onClose, initialPatientId, lockPatient }: {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-white rounded-xl shadow-xl max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-        <h2 className="font-semibold text-slate-900 text-lg mb-4">Create Referral</h2>
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose} role="presentation">
+      <div
+        className="bg-white rounded-xl shadow-xl max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="create-referral-title"
+      >
+        <h2 id="create-referral-title" className="font-semibold text-slate-900 text-lg mb-4">Create Referral</h2>
         <div className="space-y-3">
           <div>
             <label className="cp-label">Patient</label>
@@ -1109,11 +1120,17 @@ function PatientFlowView() {
       </div>
 
       {editing && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setEditing(null)}>
-          <div className="bg-white rounded-xl shadow-xl max-w-sm w-full p-6" onClick={(e) => e.stopPropagation()}>
-            <h2 className="font-semibold text-slate-900 mb-3">Update {editing}</h2>
-            <label className="cp-label">Patient count</label>
-            <input type="number" min={0} className="cp-input" value={value} onChange={(e) => setValue(Number(e.target.value))} />
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setEditing(null)} role="presentation">
+          <div
+            className="bg-white rounded-xl shadow-xl max-w-sm w-full p-6"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="update-flow-title"
+          >
+            <h2 id="update-flow-title" className="font-semibold text-slate-900 mb-3">Update {editing}</h2>
+            <label className="cp-label" htmlFor="update-flow-count">Patient count</label>
+            <input id="update-flow-count" type="number" min={0} className="cp-input" value={value} onChange={(e) => setValue(Number(e.target.value))} />
             <div className="flex gap-2 mt-4">
               <button onClick={() => updateFlow(editing, value)} className="cp-btn-primary flex-1">Update</button>
               <button onClick={() => setEditing(null)} className="cp-btn-secondary">Cancel</button>

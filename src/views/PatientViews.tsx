@@ -51,11 +51,12 @@ export function PatientApp({ page, setPage, onSwitchRole, selectedFacility, setS
           </div>
           <span className="font-bold text-slate-900">CarePath</span>
         </div>
-        <nav className="flex-1 p-3 space-y-0.5 overflow-y-auto">
+        <nav className="flex-1 p-3 space-y-0.5 overflow-y-auto" aria-label="Primary navigation">
           {navItems.map((item) => (
             <button
               key={item.id}
               onClick={() => setPage(item.id)}
+              aria-current={page === item.id ? 'page' : undefined}
               className={page === item.id ? 'cp-nav-link-active w-full' : 'cp-nav-link w-full'}
             >
               {item.icon}
@@ -84,8 +85,12 @@ export function PatientApp({ page, setPage, onSwitchRole, selectedFacility, setS
             </div>
             <span className="font-bold text-slate-900">CarePath</span>
           </div>
-          <button onClick={() => setMobileNavOpen(!mobileNavOpen)} className="p-1.5 rounded-md text-slate-600 hover:bg-slate-100">
-            <span className="sr-only">Menu</span>
+          <button
+            onClick={() => setMobileNavOpen(!mobileNavOpen)}
+            aria-label="Toggle navigation menu"
+            aria-expanded={mobileNavOpen}
+            className="p-1.5 rounded-md text-slate-600 hover:bg-slate-100"
+          >
             <div className="space-y-1">
               <div className="w-5 h-0.5 bg-slate-600" />
               <div className="w-5 h-0.5 bg-slate-600" />
@@ -94,7 +99,7 @@ export function PatientApp({ page, setPage, onSwitchRole, selectedFacility, setS
           </button>
         </div>
         {mobileNavOpen && (
-          <nav className="p-3 border-t border-slate-100 grid grid-cols-3 gap-1">
+          <nav className="p-3 border-t border-slate-100 grid grid-cols-3 gap-1" aria-label="Mobile navigation">
             {navItems.map((item) => (
               <button
                 key={item.id}
@@ -420,9 +425,15 @@ function ShareModal({ selection, setSelection, facilities, onShare, onClose }: {
   ];
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6" onClick={(e) => e.stopPropagation()}>
-        <h2 className="font-semibold text-slate-900 text-lg">Share Health Information</h2>
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose} role="presentation">
+      <div
+        className="bg-white rounded-xl shadow-xl max-w-md w-full p-6"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="share-health-info-title"
+      >
+        <h2 id="share-health-info-title" className="font-semibold text-slate-900 text-lg">Share Health Information</h2>
         <p className="text-sm text-slate-500 mt-1">You control what information is shared with healthcare providers.</p>
 
         <div className="mt-4 space-y-2">
