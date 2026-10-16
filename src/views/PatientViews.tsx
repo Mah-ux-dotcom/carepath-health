@@ -5,11 +5,16 @@ import {
   Search as SearchIcon, Clock, MapPin, Bell,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
-import type { PatientPage, Facility, ShareSelection } from '@/types';
+import type { PatientPage, Facility, ShareSelection, CareJourney } from '@/types';
 import { FacilityCard } from '@/components/FacilityCard';
 import { CareIntentCard, NavigationRoute, CareJourneyTimeline, EmptyState, DemoDataBadge } from '@/components/Shared';
 import { StatusBadge, SeverityBadge } from '@/components/StatusBadge';
-import { interpretCareRequest } from '@/lib/careEngine';
+import { AiStatusNote } from '@/components/AiNotice';
+import { interpretCareRequest, matchFacilitiesForServiceCategories } from '@/lib/careEngine';
+import {
+  interpretCareRequestWithAi, type CareNavigatorOutcome, askNavigationQuestion, type NavigationQaOutcome,
+  explainCareJourney, type CareJourneyAssistOutcome,
+} from '@/lib/ai';
 
 const navItems: { id: PatientPage; label: string; icon: React.ReactNode }[] = [
   { id: 'home', label: 'Home', icon: <Home className="w-4 h-4" /> },
@@ -46,11 +51,12 @@ export function PatientApp({ page, setPage, onSwitchRole, selectedFacility, setS
           </div>
           <span className="font-bold text-slate-900">CarePath</span>
         </div>
-        <nav className="flex-1 p-3 space-y-0.5 overflow-y-auto">
+        <nav className="flex-1 p-3 space-y-0.5 overflow-y-auto" aria-label="Primary navigation">
           {navItems.map((item) => (
             <button
               key={item.id}
               onClick={() => setPage(item.id)}
+              aria-current={page === item.id ? 'page' : undefined}
               className={page === item.id ? 'cp-nav-link-active w-full' : 'cp-nav-link w-full'}
             >
               {item.icon}
@@ -79,8 +85,12 @@ export function PatientApp({ page, setPage, onSwitchRole, selectedFacility, setS
             </div>
             <span className="font-bold text-slate-900">CarePath</span>
           </div>
-          <button onClick={() => setMobileNavOpen(!mobileNavOpen)} className="p-1.5 rounded-md text-slate-600 hover:bg-slate-100">
-            <span className="sr-only">Menu</span>
+          <button
+            onClick={() => setMobileNavOpen(!mobileNavOpen)}
+            aria-label="Toggle navigation menu"
+            aria-expanded={mobileNavOpen}
+            className="p-1.5 rounded-md text-slate-600 hover:bg-slate-100"
+          >
             <div className="space-y-1">
               <div className="w-5 h-0.5 bg-slate-600" />
               <div className="w-5 h-0.5 bg-slate-600" />
@@ -89,7 +99,7 @@ export function PatientApp({ page, setPage, onSwitchRole, selectedFacility, setS
           </button>
         </div>
         {mobileNavOpen && (
-          <nav className="p-3 border-t border-slate-100 grid grid-cols-3 gap-1">
+          <nav className="p-3 border-t border-slate-100 grid grid-cols-3 gap-1" aria-label="Mobile navigation">
             {navItems.map((item) => (
               <button
                 key={item.id}
@@ -415,9 +425,15 @@ function ShareModal({ selection, setSelection, facilities, onShare, onClose }: {
   ];
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6" onClick={(e) => e.stopPropagation()}>
-        <h2 className="font-semibold text-slate-900 text-lg">Share Health Information</h2>
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose} role="presentation">
+      <div
+        className="bg-white rounded-xl shadow-xl max-w-md w-full p-6"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="share-health-info-title"
+      >
+        <h2 id="share-health-info-title" className="font-semibold text-slate-900 text-lg">Share Health Information</h2>
         <p className="text-sm text-slate-500 mt-1">You control what information is shared with healthcare providers.</p>
 
         <div className="mt-4 space-y-2">
@@ -467,11 +483,20 @@ function FindCareView({ selectedFacility, setSelectedFacility }: {
   const [loading, setLoading] = useState(false);
   const [filterService, setFilterService] = useState<string>('all');
 
-  const handleSearch = () => {
-    if (!input.trim()) return;
+  // Care Navigator AI interpretation — a separate, additive async request.
+  // It never blocks or replaces the deterministic search above: `intent`
+  // (and the facilities it matches) is set exactly as before regardless of
+  // whether this succeeds, times out, or the AI backend isn't configured.
+  const [navOutcome, setNavOutcome] = useState<CareNavigatorOutcome | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+
+  const handleSearch = (rawText?: string) => {
+    const text = rawText ?? input;
+    if (!text.trim()) return;
     setLoading(true);
+    setNavOutcome(null);
     setTimeout(() => {
-      const result = interpretCareRequest(input);
+      const result = interpretCareRequest(text);
       setIntent(result);
       const reqId = `req-${Date.now()}`;
       dispatch({
@@ -479,18 +504,44 @@ function FindCareView({ selectedFacility, setSelectedFacility }: {
         request: {
           id: reqId,
           patientId: state.currentPatientId,
-          rawInput: input,
+          rawInput: text,
           intent: result,
           createdAt: new Date().toISOString(),
         },
       });
       setLoading(false);
     }, 600);
+
+    setAiLoading(true);
+    interpretCareRequestWithAi(text).then((outcome) => {
+      setNavOutcome(outcome);
+      setAiLoading(false);
+    });
   };
+
+  const handleClarify = (answer: string) => {
+    const combined = `${input}. ${answer}`.trim();
+    setInput(combined);
+    handleSearch(combined);
+  };
+
+  // The Care Navigator's canonical, deterministically-verified services
+  // (never trusted AI text) drive an upgraded multi-service match when
+  // available; with a single category this is exactly equivalent to the
+  // original single-service filter below, so nothing changes when the AI
+  // layer is unavailable — see matchFacilitiesForServiceCategories.
+  const canonicalServices = navOutcome && !navOutcome.structured.clarificationNeeded
+    ? navOutcome.structured.requestedServices
+    : [];
+  const canonicalMatchIds = canonicalServices.length > 0
+    ? new Set(matchFacilitiesForServiceCategories(state.facilities, state.services, canonicalServices).map((f) => f.id))
+    : null;
 
   const matchingService = intent ? state.services.find((s) => s.category === intent.serviceCategory) : null;
   const matchingFacilities = state.facilities.filter((f) => {
-    if (intent && matchingService) {
+    if (canonicalMatchIds) {
+      if (!canonicalMatchIds.has(f.id)) return false;
+    } else if (intent && matchingService) {
       if (!f.serviceIds.includes(matchingService.id)) return false;
     }
     if (filterService !== 'all' && !f.serviceIds.includes(filterService)) return false;
@@ -512,7 +563,7 @@ function FindCareView({ selectedFacility, setSelectedFacility }: {
           value={input}
           onChange={(e) => setInput(e.target.value)}
         />
-        <button onClick={handleSearch} disabled={!input.trim() || loading} className="cp-btn-primary mt-3 w-full sm:w-auto">
+        <button onClick={() => handleSearch()} disabled={!input.trim() || loading} className="cp-btn-primary mt-3 w-full sm:w-auto">
           <SearchIcon className="w-4 h-4" />
           {loading ? 'Searching...' : 'Find Care'}
         </button>
@@ -534,11 +585,29 @@ function FindCareView({ selectedFacility, setSelectedFacility }: {
         />
       )}
 
+      {aiLoading && (
+        <div className="cp-card p-5 flex items-center gap-3">
+          <div className="w-5 h-5 border-2 border-teal-600 border-t-transparent rounded-full animate-spin flex-shrink-0" />
+          <p className="text-sm text-slate-500">Understanding your request…</p>
+        </div>
+      )}
+
+      {navOutcome && !aiLoading && navOutcome.structured.clarificationNeeded && (
+        <ClarificationCard
+          question={navOutcome.structured.clarificationQuestion}
+          onSubmit={handleClarify}
+        />
+      )}
+
+      {navOutcome && !aiLoading && !navOutcome.structured.clarificationNeeded && (
+        <CareNavigatorInterpretationCard outcome={navOutcome} services={state.services} />
+      )}
+
       {intent && !loading && (
         <div>
           <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
             <h2 className="font-semibold text-slate-900">
-              Matching Facilities {matchingFacilities.length > 0 && <span className="text-slate-400 font-normal">({matchingFacilities.length})</span>}
+              {canonicalMatchIds ? 'Facilities matching your care needs' : 'Matching Facilities'} {matchingFacilities.length > 0 && <span className="text-slate-400 font-normal">({matchingFacilities.length})</span>}
             </h2>
             <select className="text-sm cp-input py-1.5 w-auto" value={filterService} onChange={(e) => setFilterService(e.target.value)}>
               <option value="all">All services</option>
@@ -580,10 +649,109 @@ function FindCareView({ selectedFacility, setSelectedFacility }: {
   );
 }
 
+const PATIENT_TYPE_LABELS: Record<string, string> = {
+  maternal: 'Maternal',
+  child: 'Child',
+  adult: 'Adult',
+  general: 'General',
+};
+
+function CareNavigatorInterpretationCard({ outcome, services }: {
+  outcome: CareNavigatorOutcome;
+  services: { category: string; name: string }[];
+}) {
+  const { structured, kind, disclaimerOrNotice } = outcome;
+  const serviceLabel = (category: string) => services.find((s) => s.category === category)?.name ?? category;
+
+  return (
+    <div className="cp-card p-5">
+      <div className="flex items-start justify-between gap-3 mb-3 flex-wrap">
+        <div>
+          <p className="text-xs text-slate-500 font-medium uppercase tracking-wide mb-1">Care needed</p>
+          <h3 className="font-semibold text-slate-900 text-lg">{structured.careIntent}</h3>
+        </div>
+        <AiStatusNote kind={kind} text={disclaimerOrNotice} />
+      </div>
+
+      {structured.requestedServices.length > 0 && (
+        <div className="mb-3">
+          <p className="text-xs text-slate-500 font-medium uppercase tracking-wide mb-1">Services</p>
+          <ul className="space-y-1">
+            {structured.requestedServices.map((cat) => (
+              <li key={cat} className="text-sm text-slate-700 flex gap-2">
+                <span className="text-slate-300">•</span>
+                <span>{serviceLabel(cat)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {structured.unresolvedServices.length > 0 && (
+        <p className="text-xs text-slate-400 mb-3">
+          Not recognized as a specific service: {structured.unresolvedServices.join(', ')}
+        </p>
+      )}
+
+      <div className="flex flex-wrap gap-4">
+        {structured.patientType && (
+          <div>
+            <p className="text-xs text-slate-500 font-medium uppercase tracking-wide mb-1">Patient type</p>
+            <p className="text-sm text-slate-700">{PATIENT_TYPE_LABELS[structured.patientType] ?? structured.patientType}</p>
+          </div>
+        )}
+        <div>
+          <p className="text-xs text-slate-500 font-medium uppercase tracking-wide mb-1">Urgency</p>
+          <StatusBadge status={structured.urgency} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ClarificationCard({ question, onSubmit }: { question: string | null; onSubmit: (answer: string) => void }) {
+  const [answer, setAnswer] = useState('');
+
+  return (
+    <div className="cp-card p-5 border-amber-200 bg-amber-50/40">
+      <h3 className="font-semibold text-slate-900">Help us find the right care</h3>
+      <p className="text-sm text-slate-600 mt-1">I can help with that, but I need a little more information.</p>
+      {question && (
+        <p className="text-sm text-slate-700 mt-2"><span className="text-slate-500">Question: </span>{question}</p>
+      )}
+      <div className="flex flex-col sm:flex-row gap-2 mt-3">
+        <input
+          className="cp-input"
+          value={answer}
+          onChange={(e) => setAnswer(e.target.value)}
+          placeholder="Type your answer..."
+        />
+        <button
+          onClick={() => answer.trim() && onSubmit(answer.trim())}
+          disabled={!answer.trim()}
+          className="cp-btn-primary sm:w-auto"
+        >
+          Continue
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // --- NAVIGATION ---
 function NavigationView({ selectedFacility, setSelectedFacility }: { selectedFacility: Facility | null; setSelectedFacility: (f: Facility) => void }) {
   const { state } = useApp();
   const [selectedServiceId, setSelectedServiceId] = useState<string>('');
+
+  // Grounded Navigation Q&A — a separate, additive concern, declared here
+  // (not after the early return below) so this component's hook order
+  // stays stable across the "no facility selected" <-> "facility
+  // selected" transition. It never changes what the rest of this view
+  // renders; it only answers ad hoc questions about the same facility's
+  // existing canonical data.
+  const [question, setQuestion] = useState('');
+  const [qaOutcome, setQaOutcome] = useState<NavigationQaOutcome | null>(null);
+  const [qaLoading, setQaLoading] = useState(false);
 
   if (!selectedFacility) {
     return (
@@ -609,6 +777,14 @@ function NavigationView({ selectedFacility, setSelectedFacility }: { selectedFac
   const facilityServices = state.services.filter((s) => selectedFacility.serviceIds.includes(s.id));
   const service = facilityServices.find((s) => s.id === selectedServiceId) ?? facilityServices[0];
   const matchingDept = selectedFacility.departments.find((d) => service && d.serviceIds.includes(service.id));
+
+  const handleAsk = async () => {
+    if (!question.trim()) return;
+    setQaLoading(true);
+    const outcome = await askNavigationQuestion({ question, facility: selectedFacility, services: state.services });
+    setQaOutcome(outcome);
+    setQaLoading(false);
+  };
 
   return (
     <div className="space-y-6">
@@ -661,6 +837,63 @@ function NavigationView({ selectedFacility, setSelectedFacility }: { selectedFac
       ) : (
         <EmptyState icon={<MapPin className="w-6 h-6" />} title="No department found" message="This facility may not have a department mapped for this service yet." />
       )}
+
+      <div className="cp-card p-5">
+        <h2 className="font-semibold text-slate-900 mb-1">Ask about this facility</h2>
+        <p className="text-sm text-slate-500 mb-3">Ask a simple question and we'll answer using this facility's own navigation data.</p>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            className="cp-input"
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            placeholder="e.g. Where do I go for an ultrasound?"
+          />
+          <button onClick={handleAsk} disabled={!question.trim() || qaLoading} className="cp-btn-primary sm:w-auto">
+            {qaLoading ? 'Thinking...' : 'Ask'}
+          </button>
+        </div>
+
+        {qaOutcome && !qaLoading && (
+          <NavigationQaCard outcome={qaOutcome} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function NavigationQaCard({ outcome }: { outcome: NavigationQaOutcome }) {
+  const { result, kind } = outcome;
+
+  return (
+    <div className="mt-4 pt-4 border-t border-slate-100">
+      <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+        <h3 className="font-semibold text-slate-900 text-sm">Navigation Assistant</h3>
+        {kind === 'ai' && <AiStatusNote kind="ai" text="AI-assisted navigation — verify against facility signage." />}
+        {kind === 'mock' && <AiStatusNote kind="mock" text="Demo AI mode — no real AI model was called." />}
+        {kind === 'fallback' && <AiStatusNote kind="fallback" text="Deterministic navigation — AI unavailable" />}
+      </div>
+
+      {result.clarificationNeeded ? (
+        <p className="text-sm text-slate-600">{result.clarificationQuestion ?? 'Could you rephrase your question?'}</p>
+      ) : (
+        <>
+          <p className="font-medium text-slate-900">{result.destinationLabel}</p>
+          <p className="text-sm text-slate-500 mt-0.5">
+            {result.building} → Floor {result.floor} → Room {result.room}
+          </p>
+          {result.answer && <p className="text-sm text-slate-600 mt-2">{result.answer}</p>}
+          {result.routeSteps.length > 0 && (
+            <div className="mt-3">
+              <p className="text-xs text-slate-500 font-medium uppercase tracking-wide mb-1">Route</p>
+              <ol className="space-y-1 list-decimal list-inside">
+                {result.routeSteps.map((step, i) => (
+                  <li key={i} className="text-sm text-slate-700">{step}</li>
+                ))}
+              </ol>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -680,13 +913,65 @@ function CareJourneyView({ patientId }: { patientId: string }) {
       {journeys.length === 0 ? (
         <EmptyState icon={<Route className="w-6 h-6" />} title="No care journeys yet" message="Your care journey will appear here once you start finding care." />
       ) : (
-        journeys.map((j) => (
-          <div key={j.id} className="cp-card p-5">
-            <h2 className="font-semibold text-slate-900 mb-4">{j.title}</h2>
-            <CareJourneyTimeline steps={j.steps} />
-          </div>
-        ))
+        journeys.map((j) => <CareJourneyCard key={j.id} journey={j} />)
       )}
+    </div>
+  );
+}
+
+function CareJourneyCard({ journey }: { journey: CareJourney }) {
+  const [outcome, setOutcome] = useState<CareJourneyAssistOutcome | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const handleExplain = async () => {
+    setLoading(true);
+    const result = await explainCareJourney(journey);
+    setOutcome(result);
+    setLoading(false);
+  };
+
+  return (
+    <div className="cp-card p-5">
+      <h2 className="font-semibold text-slate-900 mb-4">{journey.title}</h2>
+      <CareJourneyTimeline steps={journey.steps} />
+
+      <div className="mt-5 pt-4 border-t border-slate-100">
+        <h3 className="font-semibold text-slate-900 text-sm mb-1">Understand your care journey</h3>
+        <p className="text-xs text-slate-500 mb-3">Get a plain-language explanation based only on your recorded journey.</p>
+        <button onClick={handleExplain} disabled={loading} className="cp-btn-secondary text-sm">
+          {loading ? 'Thinking...' : 'What happens next?'}
+        </button>
+
+        {outcome && !loading && <CareJourneyExplanationCard outcome={outcome} />}
+      </div>
+    </div>
+  );
+}
+
+function CareJourneyExplanationCard({ outcome }: { outcome: CareJourneyAssistOutcome }) {
+  const { result, kind } = outcome;
+
+  return (
+    <div className="mt-4">
+      <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+        <p className="text-sm font-medium text-slate-900">Your journey, explained</p>
+        {kind === 'ai' && <AiStatusNote kind="ai" text="AI-assisted explanation — based only on your recorded care journey." />}
+        {kind === 'mock' && <AiStatusNote kind="mock" text="Demo AI mode — no real AI model was called." />}
+        {kind === 'fallback' && <AiStatusNote kind="fallback" text="Deterministic journey summary — AI unavailable" />}
+      </div>
+
+      <p className="text-sm text-slate-700 mb-3">{result.summary}</p>
+
+      <div className="grid sm:grid-cols-2 gap-3 text-sm">
+        <div>
+          <p className="text-xs text-slate-500 font-medium uppercase tracking-wide mb-1">Current stage</p>
+          <p className="text-slate-800">{result.currentStep?.label ?? 'None recorded'}</p>
+        </div>
+        <div>
+          <p className="text-xs text-slate-500 font-medium uppercase tracking-wide mb-1">Next recorded step</p>
+          <p className="text-slate-800">{result.nextKnownAction?.label ?? 'No next step has been recorded yet.'}</p>
+        </div>
+      </div>
     </div>
   );
 }

@@ -3,12 +3,18 @@ import {
   HeartPulse, LayoutDashboard, Users, Share2, Building, Stethoscope, Map,
   CalendarClock, Activity, FileText, UserCog, Settings as SettingsIcon, LogOut,
   Plus, Check, Clock, AlertCircle, ShieldCheck, Lock, Sparkles, ArrowRight,
+  RefreshCw, Copy, CopyCheck,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
-import type { ProviderPage, Referral, Appointment, Facility, ServiceItem, ServiceAvailability } from '@/types';
+import type { ProviderPage, Referral, Appointment, Facility, ServiceItem, ServiceAvailability, AccessPermission, HealthPassport, CareJourney } from '@/types';
 import { MetricCard, EmptyState, DemoDataBadge, CareJourneyTimeline } from '@/components/Shared';
 import { StatusBadge, ReferralStatusBadge, AppointmentStatusBadge } from '@/components/StatusBadge';
-import { summarizePatientRecord } from '@/lib/careEngine';
+import {
+  buildAuthorizedPassportPayload, requestPatientSummary, type PatientSummaryOutcome,
+  requestReferralDraft, type ReferralDraftOutcome, type ReferralDraft,
+  explainCareJourney, type CareJourneyAssistOutcome,
+} from '@/lib/ai';
+import { AiDisclaimerBadge, AiMockBadge, DeterministicFallbackBadge, AiPrivacyFootnote, AiStatusNote } from '@/components/AiNotice';
 
 const navItems: { id: ProviderPage; label: string; icon: React.ReactNode }[] = [
   { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
@@ -52,11 +58,12 @@ export function ProviderApp({ page, setPage, onSwitchRole, isAdmin }: ProviderAp
           </div>
           <p className="text-xs text-slate-400 pl-10">{isAdmin ? 'Administrator' : 'Provider'}</p>
         </div>
-        <nav className="flex-1 p-3 space-y-0.5 overflow-y-auto">
+        <nav className="flex-1 p-3 space-y-0.5 overflow-y-auto" aria-label="Primary navigation">
           {navItems.map((item) => (
             <button
               key={item.id}
               onClick={() => setPage(item.id)}
+              aria-current={page === item.id ? 'page' : undefined}
               className={page === item.id ? 'cp-nav-link-active w-full' : 'cp-nav-link w-full'}
             >
               {item.icon}
@@ -85,8 +92,12 @@ export function ProviderApp({ page, setPage, onSwitchRole, isAdmin }: ProviderAp
             </div>
             <span className="font-bold text-slate-900">CarePath</span>
           </div>
-          <button onClick={() => setMobileNavOpen(!mobileNavOpen)} className="p-1.5 rounded-md text-slate-600 hover:bg-slate-100">
-            <span className="sr-only">Menu</span>
+          <button
+            onClick={() => setMobileNavOpen(!mobileNavOpen)}
+            aria-label="Toggle navigation menu"
+            aria-expanded={mobileNavOpen}
+            className="p-1.5 rounded-md text-slate-600 hover:bg-slate-100"
+          >
             <div className="space-y-1">
               <div className="w-5 h-0.5 bg-slate-600" />
               <div className="w-5 h-0.5 bg-slate-600" />
@@ -95,7 +106,7 @@ export function ProviderApp({ page, setPage, onSwitchRole, isAdmin }: ProviderAp
           </button>
         </div>
         {mobileNavOpen && (
-          <nav className="p-3 border-t border-slate-100 grid grid-cols-3 gap-1 max-h-[70vh] overflow-y-auto">
+          <nav className="p-3 border-t border-slate-100 grid grid-cols-3 gap-1 max-h-[70vh] overflow-y-auto" aria-label="Mobile navigation">
             {navItems.map((item) => (
               <button
                 key={item.id}
@@ -119,7 +130,7 @@ export function ProviderApp({ page, setPage, onSwitchRole, isAdmin }: ProviderAp
       <main className="flex-1 lg:ml-60 pt-14 lg:pt-0 min-w-0">
         <div className="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto">
           {page === 'overview' && <Overview isAdmin={isAdmin} title={title} subtitle={subtitle} setPage={setPage} />}
-          {page === 'patients' && <PatientsView setPage={setPage} />}
+          {page === 'patients' && <PatientsView />}
           {page === 'referrals' && <ReferralsView />}
           {page === 'departments' && <DepartmentsView />}
           {page === 'services' && <ServicesView />}
@@ -236,13 +247,20 @@ function Overview({ title, subtitle, setPage }: { isAdmin: boolean; title: strin
 }
 
 // --- PATIENTS ---
-function PatientsView({ setPage }: { setPage: (p: ProviderPage) => void }) {
+function PatientsView() {
   const { state } = useApp();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [showCreateReferral, setShowCreateReferral] = useState(false);
 
   const selected = state.patients.find((p) => p.id === selectedId);
   const selectedPassport = selected ? state.passports[selected.id] : null;
   const permission = selected ? state.accessPermissions.find((p) => p.patientId === selected.id && p.facilityId === state.currentFacilityId) : null;
+  // Facility-scoped, active referrals only — never referrals sent to other
+  // facilities. This is what the AI Copilot is allowed to know about
+  // referrals; it never sees the patient's full referral history.
+  const activeReferralsAtThisFacility = selected
+    ? state.referrals.filter((r) => r.patientId === selected.id && r.destinationFacilityId === state.currentFacilityId && (r.status === 'pending' || r.status === 'accepted'))
+    : [];
 
   return (
     <div className="space-y-6">
@@ -343,12 +361,20 @@ function PatientsView({ setPage }: { setPage: (p: ProviderPage) => void }) {
                   )}
 
                   {/* AI Copilot */}
-                  <AICopilot passport={selectedPassport} sharedSections={permission.sharedSections} reason={state.referrals.find((r) => r.patientId === selected.id)?.reason} />
+                  <AICopilot passport={selectedPassport} permission={permission} activeReferrals={activeReferralsAtThisFacility} />
 
-                  <button onClick={() => setPage('referrals')} className="cp-btn-primary w-full">
+                  <button onClick={() => setShowCreateReferral(true)} className="cp-btn-primary w-full">
                     <Plus className="w-4 h-4" />
                     Create Referral for {selected.name}
                   </button>
+
+                  {showCreateReferral && (
+                    <CreateReferralModal
+                      onClose={() => setShowCreateReferral(false)}
+                      initialPatientId={selected.id}
+                      lockPatient
+                    />
+                  )}
                 </>
               ) : (
                 <div className="cp-card p-8 text-center">
@@ -368,37 +394,166 @@ function PatientsView({ setPage }: { setPage: (p: ProviderPage) => void }) {
   );
 }
 
-function AICopilot({ passport, sharedSections, reason }: {
-  passport: { allergies: { name: string; reaction: string; severity: string }[]; medications: { name: string; dosage: string; frequency: string; status: string }[]; medicalHistory: { condition: string; date: string; notes: string }[]; visits: { facilityName: string; date: string; department: string; reason: string; summary: string }[]; testResults: { test: string; date: string; result: string }[] };
-  sharedSections: string[];
-  reason?: string;
-}) {
-  const [summary, setSummary] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+const SUMMARY_LEGAL_NOTE = 'This summary is based only on the health information you are authorized to access. It does not constitute a diagnosis or treatment recommendation.';
 
-  const handleSummarize = () => {
+function outcomeToPlainText(outcome: PatientSummaryOutcome): string {
+  if (outcome.kind === 'fallback') return outcome.text;
+
+  const { data } = outcome;
+  const lines: string[] = ['PATIENT CARE SUMMARY', ''];
+  lines.push('Summary:', data.summary, '');
+
+  const section = (title: string, items: string[]) => {
+    if (items.length === 0) return;
+    lines.push(`${title}:`);
+    items.forEach((item) => lines.push(`  • ${item}`));
+    lines.push('');
+  };
+
+  section('Relevant history', data.relevantHistory);
+  section('Current medications', data.medications);
+  section('Known allergies', data.allergies);
+  section('Recent visits', data.recentVisits);
+  section('Active referrals', data.activeReferrals);
+  section('Important information to verify', data.itemsToVerify);
+  section('Limitations', data.limitations);
+
+  lines.push(outcome.kind === 'ai' ? outcome.disclaimer : outcome.notice);
+  lines.push(SUMMARY_LEGAL_NOTE);
+  return lines.join('\n');
+}
+
+function AICopilot({ passport, permission, activeReferrals }: {
+  passport: HealthPassport;
+  permission: AccessPermission | null | undefined;
+  activeReferrals: Referral[];
+}) {
+  const [outcome, setOutcome] = useState<PatientSummaryOutcome | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const handleGenerate = async () => {
+    if (!permission) return; // Section 2: never request AI without an existing permission.
     setLoading(true);
-    setTimeout(() => {
-      const result = summarizePatientRecord(passport, sharedSections, { reason });
-      setSummary(result);
-      setLoading(false);
-    }, 800);
+    setCopied(false);
+
+    const authorizedPayload = buildAuthorizedPassportPayload(passport, permission);
+    // Minimal referral context — only the four fields the summary needs,
+    // never patient/facility identifiers (the request is already scoped).
+    const referralContext = activeReferrals.map((r) => ({
+      requiredService: r.requiredService,
+      reason: r.reason,
+      status: r.status,
+      priority: r.priority,
+    }));
+
+    const result = await requestPatientSummary({
+      authorizedPayload,
+      context: { reasonForVisit: activeReferrals[0]?.reason, activeReferrals: referralContext },
+      deterministicPassport: passport,
+      sharedSections: permission.sharedSections,
+    });
+
+    setOutcome(result);
+    setLoading(false);
+  };
+
+  const handleCopy = async () => {
+    if (!outcome) return;
+    try {
+      await navigator.clipboard.writeText(outcomeToPlainText(outcome));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard access can be denied by the browser — not a functional failure.
+    }
   };
 
   return (
     <div className="cp-card p-5">
-      <div className="flex items-center gap-2 mb-3">
+      <div className="flex items-center gap-2 mb-1">
         <Sparkles className="w-4 h-4 text-teal-600" />
-        <h3 className="font-semibold text-slate-900 text-sm">AI Worker Copilot</h3>
+        <h3 className="font-semibold text-slate-900 text-sm">AI Copilot — Summarize Relevant Patient Information</h3>
       </div>
-      <p className="text-sm text-slate-500 mb-3">Generate a concise structured summary based only on the authorized patient record.</p>
-      <button onClick={handleSummarize} disabled={loading} className="cp-btn-secondary text-sm">
-        <Sparkles className="w-3.5 h-3.5" />
-        {loading ? 'Summarizing...' : 'Summarize relevant patient information'}
-      </button>
-      {summary && (
-        <pre className="mt-3 p-3 rounded-lg bg-slate-50 text-xs text-slate-700 whitespace-pre-wrap font-mono leading-relaxed">{summary}</pre>
+      <p className="text-sm text-slate-500 mb-3">Quickly understand the patient's authorized health information.</p>
+
+      {!permission ? (
+        <p className="text-sm text-slate-400">No authorized health information available.</p>
+      ) : (
+        <>
+          <div className="flex items-center gap-2 flex-wrap">
+            {!outcome && (
+              <button onClick={handleGenerate} disabled={loading} className="cp-btn-secondary text-sm">
+                <Sparkles className="w-3.5 h-3.5" />
+                {loading ? 'Analyzing authorized records...' : 'Generate Summary'}
+              </button>
+            )}
+            {outcome && (
+              <>
+                <button onClick={handleGenerate} disabled={loading} className="cp-btn-secondary text-sm">
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  {loading ? 'Analyzing authorized records...' : 'Regenerate'}
+                </button>
+                {!loading && (
+                  <button onClick={handleCopy} className="cp-btn-secondary text-sm">
+                    {copied ? <CopyCheck className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copied ? 'Copied' : 'Copy Summary'}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+
+          {outcome && (
+            <div className="mt-4">
+              <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
+                <p className="text-sm font-medium text-slate-900">
+                  {outcome.kind === 'fallback' ? 'Deterministic summary' : 'AI-generated summary'}
+                </p>
+                {outcome.kind === 'ai' && <AiDisclaimerBadge />}
+                {outcome.kind === 'mock' && <AiMockBadge />}
+                {outcome.kind === 'fallback' && <DeterministicFallbackBadge />}
+              </div>
+
+              {outcome.kind === 'fallback' ? (
+                <pre className="p-3 rounded-lg bg-slate-50 text-xs text-slate-700 whitespace-pre-wrap font-mono leading-relaxed">{outcome.text}</pre>
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-sm text-slate-700">{outcome.data.summary}</p>
+                  <SummarySection title="Relevant history" items={outcome.data.relevantHistory} />
+                  <SummarySection title="Current medications" items={outcome.data.medications} />
+                  <SummarySection title="Known allergies" items={outcome.data.allergies} />
+                  <SummarySection title="Recent visits" items={outcome.data.recentVisits} />
+                  <SummarySection title="Active referrals" items={outcome.data.activeReferrals} />
+                  <SummarySection title="Important information to verify" items={outcome.data.itemsToVerify} />
+                  {outcome.data.limitations.length > 0 && (
+                    <p className="text-xs text-slate-400">Not included: {outcome.data.limitations.join(' ')}</p>
+                  )}
+                </div>
+              )}
+
+              <AiPrivacyFootnote />
+            </div>
+          )}
+        </>
       )}
+    </div>
+  );
+}
+
+function SummarySection({ title, items }: { title: string; items: string[] }) {
+  if (items.length === 0) return null;
+  return (
+    <div>
+      <p className="text-xs text-slate-500 font-medium uppercase tracking-wide mb-1">{title}</p>
+      <ul className="space-y-1">
+        {items.map((item, i) => (
+          <li key={i} className="text-sm text-slate-700 flex gap-2">
+            <span className="text-slate-300">•</span>
+            <span>{item}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -492,14 +647,67 @@ function ReferralsView() {
   );
 }
 
-function CreateReferralModal({ onClose }: { onClose: () => void }) {
+const AI_DRAFT_DISCLAIMER = 'AI-generated draft — verify before sending.';
+
+function priorityFromUrgency(urgency: ReferralDraft['urgency']): 'routine' | 'urgent' {
+  return urgency === 'emergency' || urgency === 'urgent' ? 'urgent' : 'routine';
+}
+
+function CreateReferralModal({ onClose, initialPatientId, lockPatient }: {
+  onClose: () => void;
+  initialPatientId?: string;
+  lockPatient?: boolean;
+}) {
   const { state, dispatch } = useApp();
-  const [patientId, setPatientId] = useState(state.patients[0]?.id ?? '');
+  const [patientId, setPatientId] = useState(initialPatientId ?? state.patients[0]?.id ?? '');
   const [reason, setReason] = useState('');
   const [service, setService] = useState('');
   const [facilityId, setFacilityId] = useState(state.facilities[0]?.id ?? '');
   const [priority, setPriority] = useState<'routine' | 'urgent'>('routine');
   const [notes, setNotes] = useState('');
+
+  // Referral Drafting Assistant — a separate, additive concern. Generating
+  // or regenerating a draft never touches the form fields above by
+  // itself; only an explicit "Edit" click copies the draft's suggestions
+  // into them, and only an explicit "Create" click (handleSubmit, below,
+  // completely unchanged) ever creates a referral.
+  const [draftOutcome, setDraftOutcome] = useState<ReferralDraftOutcome | null>(null);
+  const [draftLoading, setDraftLoading] = useState(false);
+
+  const permission = state.accessPermissions.find((p) => p.patientId === patientId && p.facilityId === state.currentFacilityId) ?? null;
+  const passport = state.passports[patientId] ?? null;
+
+  const handleGenerateDraft = async () => {
+    if (!reason.trim()) return;
+    setDraftLoading(true);
+    const authorizedPayload = passport ? buildAuthorizedPassportPayload(passport, permission) : {};
+    const outcome = await requestReferralDraft({
+      reason,
+      authorizedPayload,
+      facilities: state.facilities,
+      services: state.services,
+    });
+    setDraftOutcome(outcome);
+    setDraftLoading(false);
+  };
+
+  const handleApplyDraft = () => {
+    if (!draftOutcome) return;
+    const { draft } = draftOutcome;
+    setReason(draft.reason);
+    if (draft.requestedService) {
+      const svc = state.services.find((s) => s.category === draft.requestedService);
+      setService(svc?.name ?? draft.requestedService);
+    }
+    if (draft.destinationFacilityId) {
+      setFacilityId(draft.destinationFacilityId);
+    }
+    setPriority(priorityFromUrgency(draft.urgency));
+    if (draft.supportingContext.length > 0) {
+      const contextText = draft.supportingContext.map((c) => `• ${c}`).join('\n');
+      setNotes((prev) => (prev.trim() ? `${prev}\n${contextText}` : contextText));
+    }
+  };
 
   const handleSubmit = () => {
     const patient = state.patients.find((p) => p.id === patientId)!;
@@ -523,20 +731,42 @@ function CreateReferralModal({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-white rounded-xl shadow-xl max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-        <h2 className="font-semibold text-slate-900 text-lg mb-4">Create Referral</h2>
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose} role="presentation">
+      <div
+        className="bg-white rounded-xl shadow-xl max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="create-referral-title"
+      >
+        <h2 id="create-referral-title" className="font-semibold text-slate-900 text-lg mb-4">Create Referral</h2>
         <div className="space-y-3">
           <div>
             <label className="cp-label">Patient</label>
-            <select className="cp-input" value={patientId} onChange={(e) => setPatientId(e.target.value)}>
+            <select className="cp-input" value={patientId} disabled={lockPatient} onChange={(e) => setPatientId(e.target.value)}>
               {state.patients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </div>
           <div>
-            <label className="cp-label">Reason</label>
-            <input className="cp-input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Ultrasound for pregnancy" />
+            <label className="cp-label">Reason for referral</label>
+            <textarea className="cp-input min-h-[60px]" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Patient needs an ultrasound for a 24-week antenatal scan" />
           </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleGenerateDraft}
+              disabled={!reason.trim() || draftLoading}
+              className="cp-btn-secondary text-sm"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {draftLoading ? 'Drafting referral...' : draftOutcome ? 'Regenerate' : 'Generate Draft'}
+            </button>
+          </div>
+
+          {draftOutcome && !draftLoading && (
+            <ReferralDraftCard outcome={draftOutcome} services={state.services} onEdit={handleApplyDraft} />
+          )}
+
           <div>
             <label className="cp-label">Required service</label>
             <input className="cp-input" value={service} onChange={(e) => setService(e.target.value)} placeholder="e.g. Ultrasound" />
@@ -560,10 +790,68 @@ function CreateReferralModal({ onClose }: { onClose: () => void }) {
           </div>
         </div>
         <div className="flex gap-2 mt-5">
-          <button onClick={handleSubmit} className="cp-btn-primary flex-1">Create</button>
+          <button onClick={handleSubmit} className="cp-btn-primary flex-1">Create Referral</button>
           <button onClick={onClose} className="cp-btn-secondary">Cancel</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+function ReferralDraftCard({ outcome, services, onEdit }: {
+  outcome: ReferralDraftOutcome;
+  services: { category: string; name: string }[];
+  onEdit: () => void;
+}) {
+  const { draft, kind } = outcome;
+  const serviceLabel = (category: string) => services.find((s) => s.category === category)?.name ?? category;
+
+  return (
+    <div className="cp-card p-4 bg-slate-50">
+      <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+        <p className="text-sm font-semibold text-slate-900">AI Referral Draft</p>
+        {kind === 'ai' && <AiStatusNote kind="ai" text={AI_DRAFT_DISCLAIMER} />}
+        {kind === 'mock' && <AiStatusNote kind="mock" text="Demo AI mode — no real AI model was called." />}
+        {kind === 'fallback' && <AiStatusNote kind="fallback" text="Deterministic draft — AI unavailable" />}
+      </div>
+
+      <dl className="text-sm space-y-1.5">
+        <div><dt className="text-slate-500 inline">Reason: </dt><dd className="inline text-slate-800">{draft.reason}</dd></div>
+        <div><dt className="text-slate-500 inline">Requested service: </dt><dd className="inline text-slate-800">{draft.requestedService ? serviceLabel(draft.requestedService) : 'Not determined'}</dd></div>
+        <div>
+          <dt className="text-slate-500 inline">Suggested destination: </dt>
+          <dd className="inline text-slate-800">{draft.destinationFacilityName ?? 'No confident match'}</dd>
+        </div>
+        <div><dt className="text-slate-500 inline">Urgency: </dt><dd className="inline"><StatusBadge status={draft.urgency} /></dd></div>
+      </dl>
+
+      {draft.supportingContext.length > 0 && (
+        <div className="mt-2">
+          <p className="text-xs text-slate-500 font-medium uppercase tracking-wide mb-1">Supporting context</p>
+          <ul className="space-y-0.5">
+            {draft.supportingContext.map((c, i) => (
+              <li key={i} className="text-sm text-slate-700 flex gap-2"><span className="text-slate-300">•</span><span>{c}</span></li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {draft.unresolvedService && (
+        <p className="text-xs text-slate-400 mt-2">Not recognized as a specific service: {draft.unresolvedService}</p>
+      )}
+      {draft.rejectedDestinationNote && (
+        <p className="text-xs text-amber-600 mt-2">{draft.rejectedDestinationNote}</p>
+      )}
+      {draft.clarificationNeeded && draft.clarificationQuestion && (
+        <p className="text-xs text-slate-500 mt-2">To refine this further: {draft.clarificationQuestion}</p>
+      )}
+
+      <p className="text-xs text-slate-400 mt-3">Verify before sending — this draft does not create a referral by itself.</p>
+
+      <button onClick={onEdit} className="cp-btn-secondary text-sm mt-3">
+        Edit
+      </button>
+      <p className="text-xs text-slate-400 mt-1">Copies these suggestions into the fields below so you can adjust them before creating the referral.</p>
     </div>
   );
 }
@@ -831,11 +1119,17 @@ function PatientFlowView() {
       </div>
 
       {editing && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setEditing(null)}>
-          <div className="bg-white rounded-xl shadow-xl max-w-sm w-full p-6" onClick={(e) => e.stopPropagation()}>
-            <h2 className="font-semibold text-slate-900 mb-3">Update {editing}</h2>
-            <label className="cp-label">Patient count</label>
-            <input type="number" min={0} className="cp-input" value={value} onChange={(e) => setValue(Number(e.target.value))} />
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setEditing(null)} role="presentation">
+          <div
+            className="bg-white rounded-xl shadow-xl max-w-sm w-full p-6"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="update-flow-title"
+          >
+            <h2 id="update-flow-title" className="font-semibold text-slate-900 mb-3">Update {editing}</h2>
+            <label className="cp-label" htmlFor="update-flow-count">Patient count</label>
+            <input id="update-flow-count" type="number" min={0} className="cp-input" value={value} onChange={(e) => setValue(Number(e.target.value))} />
             <div className="flex gap-2 mt-4">
               <button onClick={() => updateFlow(editing, value)} className="cp-btn-primary flex-1">Update</button>
               <button onClick={() => setEditing(null)} className="cp-btn-secondary">Cancel</button>
@@ -885,6 +1179,12 @@ function HealthInfoView() {
                 <div key={j.id} className="cp-card p-5">
                   <h3 className="font-medium text-slate-900 mb-3 text-sm">{j.title}</h3>
                   <CareJourneyTimeline steps={j.steps} />
+                  {/* Only offered when this provider actually holds a
+                      permission for this patient — never bypasses Phase 0
+                      authorization even though the timeline above (a
+                      pre-existing behavior, unchanged here) does not
+                      itself gate on it. */}
+                  {permission && <ProviderJourneySummary journey={j} />}
                 </div>
               ))}
               {journeys.length === 0 && <p className="text-sm text-slate-400">No care journeys.</p>}
@@ -894,6 +1194,43 @@ function HealthInfoView() {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function ProviderJourneySummary({ journey }: { journey: CareJourney }) {
+  const [outcome, setOutcome] = useState<CareJourneyAssistOutcome | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const handleSummarize = async () => {
+    setLoading(true);
+    const result = await explainCareJourney(journey);
+    setOutcome(result);
+    setLoading(false);
+  };
+
+  return (
+    <div className="mt-3 pt-3 border-t border-slate-100">
+      <button onClick={handleSummarize} disabled={loading} className="cp-btn-secondary text-sm">
+        <Sparkles className="w-3.5 h-3.5" />
+        {loading ? 'Summarizing...' : 'Journey Summary'}
+      </button>
+
+      {outcome && !loading && (
+        <div className="mt-3">
+          <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+            <p className="text-sm font-medium text-slate-900">Journey Summary</p>
+            {outcome.kind === 'ai' && <AiStatusNote kind="ai" text="AI-assisted explanation — based only on your recorded care journey." />}
+            {outcome.kind === 'mock' && <AiStatusNote kind="mock" text="Demo AI mode — no real AI model was called." />}
+            {outcome.kind === 'fallback' && <AiStatusNote kind="fallback" text="Deterministic journey summary — AI unavailable" />}
+          </div>
+          <p className="text-sm text-slate-700 mb-2">{outcome.result.summary}</p>
+          <dl className="grid sm:grid-cols-2 gap-2 text-sm">
+            <div><dt className="text-slate-500 inline">Current stage: </dt><dd className="inline text-slate-800">{outcome.result.currentStep?.label ?? 'None recorded'}</dd></div>
+            <div><dt className="text-slate-500 inline">Next recorded action: </dt><dd className="inline text-slate-800">{outcome.result.nextKnownAction?.label ?? 'None recorded'}</dd></div>
+          </dl>
+        </div>
+      )}
     </div>
   );
 }

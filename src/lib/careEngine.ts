@@ -1,4 +1,4 @@
-import type { CareIntent, ServiceCategory } from '@/types';
+import type { CareIntent, Facility, ServiceCategory, ServiceItem } from '@/types';
 
 interface IntentRule {
   keywords: string[];
@@ -231,4 +231,29 @@ export function summarizePatientRecord(
   lines.push('Note: This summary is generated from authorized patient-provided records. It does not constitute a diagnosis. Clinical evaluation by a qualified healthcare professional is required.');
 
   return lines.join('\n');
+}
+
+/**
+ * Deterministic multi-service facility matching — a facility qualifies
+ * only if it offers a service in EVERY requested category. This is the
+ * sole authority for which facilities are shown for a (possibly
+ * AI-interpreted) multi-service request; `categories` must already be
+ * canonical ServiceCategory values (see src/lib/ai/careIntentSchema.ts) —
+ * this function never sees or trusts raw AI/user text.
+ *
+ * With a single category this reduces to exactly the same eligibility
+ * check the existing single-service Find Care flow already performs.
+ */
+export function matchFacilitiesForServiceCategories(
+  facilities: Facility[],
+  services: ServiceItem[],
+  categories: ServiceCategory[],
+): Facility[] {
+  if (categories.length === 0) return facilities;
+  return facilities.filter((facility) =>
+    categories.every((category) => {
+      const service = services.find((s) => s.category === category);
+      return service ? facility.serviceIds.includes(service.id) : false;
+    }),
+  );
 }
